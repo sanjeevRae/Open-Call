@@ -3,6 +3,9 @@
  *
  * What runs today:
  * - GET /health            -> liveness + honest project status
+ * - GET /admin             -> admin dashboard shell (vanilla JS, no build step)
+ * - GET /api/admin/*       -> bearer-authenticated JSON: models/quotas,
+ *                             customers, analytics, live calls
  * - WS  /device            -> authenticated device channel placeholder.
  *                             Each connection gets its own AudioBridge;
  *                             Phase 1 wires it to a GeminiLiveSession
@@ -18,17 +21,131 @@ import { WebSocketServer } from "ws";
 import { loadConfig, type AppConfig } from "./config";
 import { checkBearerToken } from "./security/auth";
 import { AudioBridge } from "./audio/audioBridge";
+import { LatencyTracker } from "./latency/tracker";
+import { logger } from "./log";
+import { ModelRouter } from "./ai/modelRouter";
+import { CustomerStore } from "./memory/customerStore";
+import { ActiveCallRegistry, sharedCallRegistry } from "./call/registry";
+import { DASHBOARD_HTML } from "./admin/dashboard";
 
-export function createServer(config: AppConfig): http.Server {
+/** Shared tracker: orchestrators record into this instance so /health can report live stats. */
+export const sharedLatencyTracker = new LatencyTracker();
+
+export interface HealthLatency {
+  turns: number;
+  medianMs: number;
+  p95Ms: number;
+  maxMs: number;
+  breaches: number;
+}
+
+/** The latency block served by /health. Exported for unit tests. */
+export function healthLatencyShape(tracker: LatencyTracker): HealthLatency {
+  const stats = tracker.getStats();
+  return {
+    turns: stats.count,
+    medianMs: Math.round(stats.medianMs),
+    p95Ms: Math.round(stats.p95Ms),
+    maxMs: Math.round(stats.maxMs),
+    breaches: tracker.breachCount(),
+  };
+}
+
+export interface AdminDeps {
+  router: ModelRouter;
+  customers: CustomerStore;
+  registry: ActiveCallRegistry;
+}
+
+/** Default admin dependencies (in-memory customer store; owner wires a file path for persistence). */
+export function defaultAdminDeps(config: AppConfig): AdminDeps {
+  return {
+    router: new ModelRouter({ localAiEnabled: config.localAiEnabled }),
+    customers: new CustomerStore(":memory:"),
+    registry: sharedCallRegistry,
+  };
+}
+
+export function createServer(
+  config: AppConfig,
+  options: { tracker?: LatencyTracker; admin?: AdminDeps } = {},
+): http.Server {
+  const tracker = options.tracker ?? sharedLatencyTracker;
+  const admin = options.admin ?? defaultAdminDeps(config);
+  const startedAtMs = Date.now();
+
+  const requireAdminAuth = (req: http.IncomingMessage, res: http.ServerResponse): boolean => {
+    const header = req.headers.authorization;
+    if (!checkBearerToken(Array.isArray(header) ? header[0] : header, config.deviceAuthSecret)) {
+      res.writeHead(401, { "content-type": "application/json" });
+      res.end(JSON.stringify({ error: "unauthorized" }));
+      return false;
+    }
+    return true;
+  };
+
+  const sendJson = (res: http.ServerResponse, status: number, body: unknown) => {
+    res.writeHead(status, { "content-type": "application/json" });
+    res.end(JSON.stringify(body));
+  };
+
   const server = http.createServer((req, res) => {
+    const pathname = new URL(req.url ?? "/", "http://localhost").pathname;
+
+    // Admin dashboard shell (no data in the page; the APIs below are
+    // the authenticated contract).
+    if (req.method === "GET" && pathname === "/admin") {
+      res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+      res.end(DASHBOARD_HTML);
+      return;
+    }
+
+    if (req.method === "GET" && pathname === "/api/admin/models") {
+      if (!requireAdminAuth(req, res)) return;
+      sendJson(res, 200, {
+        models: admin.router.getStatus(),
+        asyncModels: admin.router.getAsyncModels(),
+      });
+      return;
+    }
+
+    if (req.method === "GET" && pathname === "/api/admin/customers") {
+      if (!requireAdminAuth(req, res)) return;
+      sendJson(res, 200, { customers: admin.customers.listProfiles() });
+      return;
+    }
+
+    if (req.method === "GET" && pathname === "/api/admin/analytics") {
+      if (!requireAdminAuth(req, res)) return;
+      const stats = tracker.getStats();
+      sendJson(res, 200, {
+        latency: healthLatencyShape(tracker),
+        turns: stats.count,
+        medianMs: Math.round(stats.medianMs),
+        p95Ms: Math.round(stats.p95Ms),
+        maxMs: Math.round(stats.maxMs),
+        breaches: tracker.breachCount(),
+        withinBudgetPct: Math.round(stats.withinBudgetPct),
+      });
+      return;
+    }
+
+    if (req.method === "GET" && pathname === "/api/admin/live-calls") {
+      if (!requireAdminAuth(req, res)) return;
+      sendJson(res, 200, { calls: admin.registry.list() });
+      return;
+    }
+
     if (req.method === "GET" && req.url === "/health") {
       res.writeHead(200, { "content-type": "application/json" });
       res.end(
         JSON.stringify({
           status: "ok",
           service: "open-call",
-          phase: "scaffold (Phase 0 device verification NOT yet done)",
+          phase: "code complete (Phase 0 device verification is the owner's gate, NOT yet done)",
           latencyTargetMs: 2000,
+          latency: healthLatencyShape(tracker),
+          uptimeSec: Math.floor((Date.now() - startedAtMs) / 1000),
           timestamp: new Date().toISOString(),
         }),
       );
@@ -82,7 +199,7 @@ export function main(): http.Server {
   const config = loadConfig(process.env, { requireLive });
   const server = createServer(config);
   server.listen(config.port, () => {
-    console.log(`open-call listening on :${config.port} (liveMode=${config.liveMode})`);
+    logger.info("server_listening", { port: config.port, liveMode: config.liveMode });
   });
 
   const shutdown = (signal: string) => {

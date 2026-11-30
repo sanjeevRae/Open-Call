@@ -11,6 +11,11 @@ export interface AppConfig {
   deviceAuthSecret: string | null;
   port: number;
   liveMode: boolean;
+  /** Local open-source AI pipeline (Kriti -> Qwen -> Swar). Default off. */
+  localAiEnabled: boolean;
+  kritiUrl: string | null;
+  qwenUrl: string | null;
+  swarUrl: string | null;
 }
 
 export function loadConfig(
@@ -48,5 +53,12 @@ export function loadConfig(
     deviceAuthSecret,
     port,
     liveMode: requireLive,
+    // Local AI stays disabled unless explicitly switched on AND the
+    // model server URLs are provided by the owner (see src/ai/localAi.ts).
+    // Parsed here, unused while disabled.
+    localAiEnabled: /^(1|true|yes)$/i.test(env.LOCAL_AI_ENABLED?.trim() ?? ""),
+    kritiUrl: env.KRITI_URL?.trim() || null,
+    qwenUrl: env.QWEN_URL?.trim() || null,
+    swarUrl: env.SWAR_URL?.trim() || null,
   };
 }
