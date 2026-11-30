@@ -39,6 +39,7 @@ function percentile(sortedAsc: number[], p: number): number {
 export class LatencyTracker {
   private readonly latenciesMs: number[] = [];
   private readonly budgetMs: number;
+  private lastLatency: number | null = null;
 
   constructor(budgetMs: number = DEFAULT_BUDGET_MS) {
     this.budgetMs = budgetMs;
@@ -48,6 +49,7 @@ export class LatencyTracker {
   recordTurn(speechEndAtMs: number, firstAudioAtMs: number): TurnRecord {
     const latencyMs = Math.max(0, firstAudioAtMs - speechEndAtMs);
     this.latenciesMs.push(latencyMs);
+    this.lastLatency = latencyMs;
     return { speechEndAtMs, firstAudioAtMs, latencyMs };
   }
 
@@ -57,6 +59,32 @@ export class LatencyTracker {
       throw new Error(`Invalid latency value: ${latencyMs}`);
     }
     this.latenciesMs.push(latencyMs);
+    this.lastLatency = latencyMs;
+  }
+
+  /** Most recent turn latency, or null when no turn has been recorded. */
+  get lastLatencyMs(): number | null {
+    return this.lastLatency;
+  }
+
+  /** Copy of every recorded latency, in turn order. */
+  getLatencies(): number[] {
+    return [...this.latenciesMs];
+  }
+
+  /** True when a single turn latency breaches the given threshold (default: the budget). */
+  isBreach(latencyMs: number, thresholdMs: number = this.budgetMs): boolean {
+    return latencyMs > thresholdMs;
+  }
+
+  /** How many recorded turns breached the threshold (default: the 2000 ms budget). */
+  breachCount(thresholdMs: number = this.budgetMs): number {
+    return this.latenciesMs.filter((v) => v > thresholdMs).length;
+  }
+
+  /** True when any recorded turn breached the threshold. */
+  hasBreach(thresholdMs: number = this.budgetMs): boolean {
+    return this.breachCount(thresholdMs) > 0;
   }
 
   getStats(): LatencyStats {
