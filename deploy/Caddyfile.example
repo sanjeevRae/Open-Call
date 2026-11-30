@@ -1,0 +1,14 @@
+# Open-Call reverse proxy example — replace the placeholder host
+# with the owner's real domain. Caddy terminates TLS and proxies
+# both HTTPS and the /device WebSocket (WSS) to the app.
+open-call.example.com {
+	encode gzip
+
+	# Health is safe to expose; everything else should stay behind
+	# the app's own bearer auth.
+	reverse_proxy 127.0.0.1:8080
+
+	log {
+		output file /var/log/caddy/open-call.log
+	}
+}
