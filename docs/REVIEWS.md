@@ -65,3 +65,85 @@ Both reviewers agreed with the research on the architecture and
 the Phase 0 gate, and both were wrong on the current Gemini model.
 Primary sources win. That is why the model/endpoint facts in this
 repo come from ai.google.dev, not from either review.
+
+---
+
+# Round 2 reviews (2026-11-30) — completion round
+
+Both reviewers were asked for working code portions plus a
+completion check. Both answers were cross-checked line by line
+against the code already built and tested in this repo. Neither
+reviewer's code was imported wholesale; specific verified ideas
+were integrated and are credited below.
+
+## Gemini (Auto, owner's Chrome) — orchestrator + latency harness
+
+Rejected as code: its CallOrchestrator assumes an EventEmitter
+audio bridge with `push24kHz()` and `'frame'` events, a tracker
+method `recordTurn(callId, latencyMs)`, and an EventEmitter Gemini
+session. None of those match this repo's real APIs (bridge is
+`push()`/`drain()`, tracker is `recordTurn(speechEndAtMs,
+firstAudioAtMs)`, the session is callback-based behind
+`src/gemini/adapter.ts`). Importing it would have broken a tested
+system. Its answer also contradicted itself twice (watchdog
+reference-equality claim vs its own code; its bug list calling
+ringing→active invalid while its transition table permits it).
+
+Accepted (one real gap): a **dead-air watchdog**. The built
+orchestrator only fell back when a turn's latency was measured —
+a Gemini session that hangs and never emits audio would have left
+the caller in silence forever. Integrated as
+`CallOrchestrator.markSpeechEnd()`: arms a timer at speech END
+(Gemini's version armed it at the first audio frame, which
+false-fires whenever a caller simply talks longer than the
+threshold), disarms on first audio / turnLatency / barge-in, and
+falls back on expiry. Two new tests cover both directions
+(hung session → fallback; fast answer → no false fallback).
+
+Its state machine, bound-listener teardown and latency harness
+duplicated what the built, tested code already does.
+
+## ChatGPT (Thinking, owner's Chrome) — OpenLine client + checklist
+
+Its ~30 KB client.ts was NOT imported: it is 846 lines of
+unverifiable-against-live code (its own author notes it was only
+mock-tested) that would replace this repo's smaller, tested client
+and add nothing the built client lacks on the REST surface.
+
+Confirmed by it (second source, still not live-tested):
+- Answer/hangup routes `/v1/calls/{id}/answer` and
+  `/v1/calls/{id}/hangup` — matches this client's configurable
+  defaults; the client header note was updated accordingly.
+- Create returns HTTP 202 with `call.id`; the stream has a start
+  JSON message, a `clear` command for queued audio, and a JSON
+  stop message — noted for the Phase 0 live verification.
+- Two stream modes exist (`stream.url` agent-hosted vs client
+  connect) and must not be combined for one call — this client
+  already sends `stream.url` when supplied and its connectStream
+  default is the alternative mode; they are never both used.
+
+Accepted and fixed (two real gaps):
+1. **Duplicate-call ambiguity on retry.** If OpenLine accepted the
+   POST but the response was lost, the one network retry can place
+   a second call, and upstream documents no idempotency guarantee.
+   Fix: every `placeCall` now sends a stable `metadata.requestId`
+   (caller-supplied or generated), identical across the retry, so
+   duplicates are reconcilable. Test asserts both attempts carry
+   the same id.
+2. **Daily cap was in-memory only.** A process restart reset
+   CallGuard's counts, defeating the cap. Fix: optional
+   `persistPath` with atomic save on every `record()` and load on
+   construct; `CALL_GUARD_STATE_PATH` documented in `.env.example`.
+   Restart round-trip test added. (Its SQLite suggestion was not
+   taken — a JSON counts file matches the customer store's existing
+   pattern and adds no dependency.)
+
+Already present (it listed them as missing; they were not):
+graceful SIGTERM/SIGINT shutdown, `/health`, webhook HMAC
+verification (`verifyWebhook`), structured per-call logs, the full
+simulated E2E it recommends as "the next milestone" — orchestrator,
+fakes, AudioBridge path and latency CLI all predate its answer.
+
+Deferred honestly: durable webhook event-id deduplication across
+restarts (in-memory only today) — recorded here as a known Phase 2
+item rather than silently claimed.

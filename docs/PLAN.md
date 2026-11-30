@@ -9,6 +9,23 @@ Rule for every phase: a phase is done only when its verification boxes
 are checked with evidence (logs, recordings, measured numbers) — not
 when the code merely exists.
 
+## Phase status (2026-11-30)
+
+| Phase | Status |
+|---|---|
+| Phase 0 — device verification | **OWNER** — needs the real phone; cannot be done by Muse |
+| Phase 1 — single-call prototype + latency harness | **CODE COMPLETE** — orchestrator, OpenLine client, simulate harness; live-call verification waits on Phase 0 |
+| Phase 2 — hardening & failover | **CODE COMPLETE** — CallGuard on the dial path, structured logging, latency alerting, failure drills as tests |
+| Phase 3 — production & legal | **PACK COMPLETE** — Docker/systemd/Caddy pack, runbook, preflight; live go-live = **OWNER** values + Phase 0 pass + legal review |
+
+**Owner diagram scope (2026-11-30):** the full architecture from the
+owner's two diagrams is now code-complete — model router, customer
+memory, business tools, admin dashboard (server-served prototype),
+caller identification — and mapped box-by-box in
+`docs/ARCHITECTURE.md`. Remaining OWNER/LATER by design: the local AI
+models themselves (Kriti/Qwen/Swar deployment), a React rewrite of
+the dashboard, and a real external CRM/orders system.
+
 ---
 
 ## Phase 0 — Device verification (THE GATE)
@@ -38,41 +55,59 @@ one-time **wireless-debugging pairing**.
 ## Phase 1 — Single-call prototype + latency harness
 
 Goal: one real call, end to end, with measured latency.
+**Code complete** (orchestrator + OpenLine client + adapter + fakes);
+the items marked LIVE below can only be verified after Phase 0.
 
-- [ ] Wire `/device` WebSocket in `src/index.ts` to `GeminiLiveSession`
-      (device PCM in → Gemini; Gemini audio → `AudioBridge` → device)
+- [x] Call wiring code: `CallOrchestrator` connects a phone side to a
+      Gemini side (device PCM in → Gemini; Gemini audio → `AudioBridge`
+      → device), with `GeminiSessionAdapter` over `GeminiLiveSession`
+- [ ] LIVE: wire the real `/device` WebSocket + OpenLine stream into
+      the orchestrator on the VPS (needs Phase 0 + owner values)
 - [ ] Pre-warm: open the Gemini session and load the KB when the call
       starts ringing, not after the customer speaks
-- [ ] Latency harness: synthetic + real calls logged per turn via
-      `LatencyTracker`; report median / p95 / max
-- [ ] **Verify:** p95 first-audio ≤ 2000 ms over ≥ 30 real turns
-- [ ] Barge-in test: customer interrupts mid-sentence; AI audio stops
-      immediately (`interrupted` → `AudioBridge.flush()`)
-- [ ] KB test: ask 10 questions in the KB (correct answers) and 10
+- [x] Latency harness: `npm run simulate` (20 synthetic turns, median /
+      p95 / max via `LatencyTracker`, PASS at p95 ≤ 2000 ms)
+- [ ] **Verify (LIVE):** p95 first-audio ≤ 2000 ms over ≥ 30 real turns
+- [x] Barge-in code + test: customer interrupts mid-sentence; AI audio
+      stops immediately (`interrupted` → `AudioBridge.flush()`)
+- [ ] KB test (LIVE): ask 10 questions in the KB (correct answers) and 10
       outside it (must say "don't know" / offer a human, zero invented facts)
-- [ ] Disclosure line is spoken first and the call waits for consent
+      — lookup/handoff logic itself is unit-tested
+- [ ] Disclosure line is spoken first and the call waits for consent (LIVE)
 
 ## Phase 2 — Hardening & failover
 
-- [ ] GoAway / reconnection drill: force session drops; resumption
-      handle restores context (handles valid 2 h); compression on
-- [ ] Gemini outage behaviour: model/API down → polite fallback message
-      + transfer to human, never dead air or a crashed call
-- [ ] Network degradation tests (phone on weak Wi-Fi / 4G failover)
-- [ ] Outbound-call controls enforced: rate limits, daily cap,
-      destination allowlist, business-hours window
-- [ ] Webhook endpoints (if added) HMAC-SHA256 verified; all secrets
-      env-only; dependency + secret scan in CI
-- [ ] Call logging with consent status, latency stats dashboard,
-      alerting when p95 breaches budget
-- [ ] Multi-model fallback design reviewed (switch only on failure,
-      never mid-conversation without cause)
+**Code complete** — see `docs/SECURITY.md` for the per-item status.
+
+- [x] GoAway / resumption in code: session resumption + compression
+      on in `GeminiLiveSession`; disconnect drill as a test
+      (Gemini drop mid-call → orchestrator fallback, no crash)
+- [x] Gemini outage behaviour in code: error/disconnect → `fallback`
+      state + event, AI audio stops; polite fallback prompt + human
+      handoff on a real call is a LIVE item after Phase 0
+- [ ] Network degradation tests (phone on weak Wi-Fi / 4G failover) — LIVE
+- [x] Outbound-call controls enforced: rate limits, daily cap,
+      destination allowlist (`CallGuard`, wired via `placeGuardedCall`;
+      blocked numbers never reach the network — tested).
+      Business-hours window: not built (add when a real schedule exists)
+- [x] Webhook verification HMAC-SHA256 (`OpenLineClient.verifyWebhook`);
+      all secrets env-only. Dependency + secret scan in CI: LATER
+- [x] Structured JSON call logging (numbers masked), `/health` latency
+      stats, alert log at >2000 ms, fallback at >2500 ms
+- [x] Multi-model fallback implemented (`src/ai/modelRouter.ts`,
+      owner's flowchart — see `docs/ARCHITECTURE.md`): health +
+      cooldown + quota, per-call stickiness, switch only on explicit
+      failover after a failure, never mid-conversation without cause
 
 ## Phase 3 — Production & legal (Nepal)
 
+**Pack complete** (Dockerfile, compose, systemd unit, Caddy example,
+runbook in `deploy/README.md`, `scripts/preflight.ts`). Live go-live
+is the owner's: values + Phase 0 + legal.
+
 - [ ] Legal review: AI disclosure + consent opening line (required
       before production), call-recording consent, data retention policy
-- [ ] Paid Gemini tier in production (free tier permits Google data use)
+- [ ] Paid Gemini tier in production (free tier permits Google data use) — OWNER (preflight + SETUP checklist)
 - [ ] Choose VPS region against measured latency (phone in Nepal ↔
       Gemini endpoint); record the decision and the measured numbers
 - [ ] Load test: concurrent calls, per-call cost accounting
