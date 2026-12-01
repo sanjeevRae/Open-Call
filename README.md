@@ -60,6 +60,7 @@ Components:
 |---|---|
 | `src/gemini/liveSession.ts` | One Gemini Live session per call: setup-first, streaming audio, barge-in, GoAway → resume, KB tools, per-turn latency |
 | `src/gemini/adapter.ts` | Event-based adapter between the callback-style session and the orchestrator |
+| `src/gemini/routedSession.ts` | Model-routed Gemini side: wraps the adapter + `ModelRouter`; mid-call quota (429) / disconnect switches the call to the next model on the same API key, capped per call, one terminal error when the pool is exhausted |
 | `src/call/orchestrator.ts` | One call wired end to end: state machine, audio both ways, barge-in flush, fallback (>2500 ms / Gemini failure), handoff, clean teardown |
 | `src/openline/client.ts` | OpenLine REST + media-stream client: bearer auth, one retry on network error only, webhook verify, guarded dialling |
 | `src/audio/audioBridge.ts` | Streaming 24 kHz → 16 kHz converter + jitter queue, 640-byte frames, `flush()` for barge-in |

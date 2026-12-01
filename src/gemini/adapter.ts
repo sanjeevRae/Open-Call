@@ -40,6 +40,11 @@ export class GeminiSessionAdapter extends EventEmitter {
     this.session.connect(resumptionHandle);
   }
 
+  /** The wrapped session's current resumption handle, or null. */
+  getResumptionHandle(): string | null {
+    return this.session.getResumptionHandle();
+  }
+
   markSpeechEnd(nowMs?: number): void {
     this.session.markSpeechEnd(nowMs);
   }

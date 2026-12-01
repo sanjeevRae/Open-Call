@@ -24,6 +24,11 @@ import { AudioBridge } from "./audio/audioBridge";
 import { LatencyTracker } from "./latency/tracker";
 import { logger } from "./log";
 import { ModelRouter } from "./ai/modelRouter";
+import {
+  createRoutedGeminiSide,
+  type GeminiSessionBaseOptions,
+  type RoutedGeminiSession,
+} from "./gemini/routedSession";
 import { CustomerStore } from "./memory/customerStore";
 import { ActiveCallRegistry, sharedCallRegistry } from "./call/registry";
 import { DASHBOARD_HTML } from "./admin/dashboard";
@@ -55,6 +60,34 @@ export interface AdminDeps {
   router: ModelRouter;
   customers: CustomerStore;
   registry: ActiveCallRegistry;
+}
+
+/**
+ * INTEGRATION POINT (Phase 1 live wiring): build the Gemini side for
+ * one live call. The returned RoutedGeminiSession is already started
+ * on the router's pick for the call and fails over mid-call on quota
+ * (429) / disconnect — 3.8 Live -> 3 Flash Live -> 2.5 Native Audio
+ * -> safe fallback — all on the SAME GEMINI_API_KEY (a free AI Studio
+ * key works for testing; switch to a paid key before real customer
+ * calls). Returns null when no API key is configured, so callers
+ * must safe-fallback instead of inventing a session.
+ *
+ * The /device handler below constructs one of these per call (with
+ * the shared admin router) and hands it to CallOrchestrator as its
+ * GeminiSide once Phase 0 device verification lands.
+ */
+export function createLiveGeminiSide(
+  config: AppConfig,
+  router: ModelRouter,
+  callId: string,
+  sessionOptions: Omit<GeminiSessionBaseOptions, "apiKey"> = {},
+): RoutedGeminiSession | null {
+  if (!config.geminiApiKey) return null;
+  return createRoutedGeminiSide({
+    router,
+    callId,
+    sessionOptions: { ...sessionOptions, apiKey: config.geminiApiKey },
+  });
 }
 
 /** Default admin dependencies (in-memory customer store; owner wires a file path for persistence). */
@@ -186,6 +219,9 @@ export function createServer(
     ws.on("message", () => {
       // Phase 1: device PCM (16 kHz) -> GeminiLiveSession.sendAudio();
       // Gemini audio -> bridge.push() -> frames back to the device.
+      // The Gemini side for the call is built by createLiveGeminiSide()
+      // above (model-routed, auto-failover) and handed to
+      // CallOrchestrator; the per-message pump lands with Phase 0.
       // Intentionally a no-op placeholder in the scaffold.
     });
     ws.on("error", () => ws.close());

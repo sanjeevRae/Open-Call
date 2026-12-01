@@ -133,6 +133,11 @@ export class GeminiLiveSession {
     return this.tracker;
   }
 
+  /** Current session-resumption handle, or null if none has been issued yet. */
+  getResumptionHandle(): string | null {
+    return this.resumptionHandle;
+  }
+
   getLatencyStats() {
     return this.tracker.getStats();
   }

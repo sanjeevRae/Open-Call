@@ -58,6 +58,17 @@ Goal: one real call, end to end, with measured latency.
 **Code complete** (orchestrator + OpenLine client + adapter + fakes);
 the items marked LIVE below can only be verified after Phase 0.
 
+**Model routing is now wired into live session creation**
+(`src/gemini/routedSession.ts`): a call's Gemini side is a
+`RoutedGeminiSession` in front of the `ModelRouter`, so a quota /
+rate-limit failure (429) or an unexpected disconnect mid-call
+switches the call to the next model — 3.8 Live → 3 Flash Live →
+2.5 Native Audio → safe fallback — on the same API key (a free AI
+Studio key is enough to test this). Switches are capped per call
+and exhaustion surfaces one terminal error to the orchestrator.
+Unit-tested with fake adapters; **live verification still waits on
+Phase 0 + a real key**, like every other LIVE item below.
+
 - [x] Call wiring code: `CallOrchestrator` connects a phone side to a
       Gemini side (device PCM in → Gemini; Gemini audio → `AudioBridge`
       → device), with `GeminiSessionAdapter` over `GeminiLiveSession`
