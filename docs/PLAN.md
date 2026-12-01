@@ -69,6 +69,12 @@ and exhaustion surfaces one terminal error to the orchestrator.
 Unit-tested with fake adapters; **live verification still waits on
 Phase 0 + a real key**, like every other LIVE item below.
 
+**Replicated (custom) voice option exists** (`VOICE_SAMPLE_PATH`,
+`src/gemini/voiceSample.ts`): a 10-20 s owner-supplied recording is
+validated at startup and sent in the session setup as
+`replicatedVoiceConfig`, so every routed model speaks in that voice
+instead of a prebuilt one. Live verification still waits on Phase 0.
+
 - [x] Call wiring code: `CallOrchestrator` connects a phone side to a
       Gemini side (device PCM in → Gemini; Gemini audio → `AudioBridge`
       → device), with `GeminiSessionAdapter` over `GeminiLiveSession`

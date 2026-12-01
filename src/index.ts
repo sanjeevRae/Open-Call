@@ -72,6 +72,12 @@ export interface AdminDeps {
  * calls). Returns null when no API key is configured, so callers
  * must safe-fallback instead of inventing a session.
  *
+ * Voice: the config's voice settings flow into every session the
+ * router creates — VOICE_NAME picks a prebuilt voice, and a loaded
+ * VOICE_SAMPLE_PATH recording (config.voiceSample) makes every model
+ * in the chain speak in that replicated voice instead. Per-call
+ * sessionOptions win over the config values when both are given.
+ *
  * The /device handler below constructs one of these per call (with
  * the shared admin router) and hands it to CallOrchestrator as its
  * GeminiSide once Phase 0 device verification lands.
@@ -83,10 +89,13 @@ export function createLiveGeminiSide(
   sessionOptions: Omit<GeminiSessionBaseOptions, "apiKey"> = {},
 ): RoutedGeminiSession | null {
   if (!config.geminiApiKey) return null;
+  const merged: GeminiSessionBaseOptions = { ...sessionOptions, apiKey: config.geminiApiKey };
+  if (merged.voiceName === undefined && config.voiceName) merged.voiceName = config.voiceName;
+  if (merged.voiceSample === undefined && config.voiceSample) merged.voiceSample = config.voiceSample;
   return createRoutedGeminiSide({
     router,
     callId,
-    sessionOptions: { ...sessionOptions, apiKey: config.geminiApiKey },
+    sessionOptions: merged,
   });
 }
 

@@ -26,6 +26,37 @@ npm run preflight      # must PASS before you deploy (it FAILS until .env exists
 | `CALL_DAILY_CAP` | Max outbound calls per UTC day | Start low (e.g. 20). |
 | Domain / tunnel | Public HTTPS/WSS address for the phone to reach the server | Via Caddy (`deploy/Caddyfile.example`) or a tunnel (Tailscale Funnel / Cloudflare Tunnel). Plain HTTP over the public internet is not acceptable. |
 
+### Optional: the agent's voice
+
+Two optional `.env` settings choose how the agent sounds:
+
+- `VOICE_NAME` — a prebuilt Gemini voice (default `Kore`). Any of the
+  30 Live API voice names works.
+- `VOICE_SAMPLE_PATH` — a **custom (replicated) voice**: a short
+  recording of a real person, which the model then speaks in for
+  every call. When set, it overrides `VOICE_NAME`.
+
+To supply a custom voice:
+
+1. **Get the speaker's permission.** The recording is a person's
+   voice likeness — only use a voice you have the speaker's consent
+   to use (your own, a team member's, a hired voice artist's).
+2. **Record 10-20 seconds** of that one speaker, in a quiet room,
+   speaking naturally — no "radio voice". Google recommends a
+   storyteller-style read (a few sentences with some emotion and
+   range) for the best replication quality. For Nepali calls, record
+   the sample **in Nepali**.
+3. **Save it as WAV, mono, 16-bit PCM** (24 kHz preferred; 16 /
+   44.1 / 48 kHz are accepted and resampled at startup). A
+   headerless raw PCM file at 24 kHz also works, but WAV is safer
+   because the format is declared in the file.
+4. **Set `VOICE_SAMPLE_PATH`** to the file's path on the server and
+   restart. The file is loaded and validated at startup — a missing,
+   stereo, or wrong-length file aborts the server with a
+   plain-language error instead of failing the first call. There is
+   no upload or training step: the sample is sent once inside each
+   session's setup message.
+
 ### Run it — Docker route
 
 ```bash

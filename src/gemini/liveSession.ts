@@ -29,6 +29,7 @@
 import { WebSocket } from "ws";
 import { KnowledgeBase } from "../kb/knowledgeBase";
 import { LatencyTracker } from "../latency/tracker";
+import type { VoiceSample } from "./voiceSample";
 
 export const GEMINI_LIVE_MODEL = "gemini-3.8-live";
 export const GEMINI_LIVE_URL =
@@ -51,6 +52,13 @@ export interface GeminiLiveSessionOptions {
   model?: string;
   kb?: KnowledgeBase | null;
   voiceName?: string;
+  /**
+   * Replicated (custom) voice sample — see src/gemini/voiceSample.ts.
+   * When set, the session speaks in the recorded voice and voiceName
+   * is ignored: an explicit recording the owner supplied always wins
+   * over a prebuilt voice name.
+   */
+  voiceSample?: VoiceSample | null;
   socketFactory?: LiveSocketFactory;
   tracker?: LatencyTracker;
   autoReconnectOnGoAway?: boolean;
@@ -175,9 +183,21 @@ export class GeminiLiveSession {
       generationConfig: {
         responseModalities: ["AUDIO"],
         speechConfig: {
-          voiceConfig: {
-            prebuiltVoiceConfig: { voiceName: this.options.voiceName ?? "Kore" },
-          },
+          voiceConfig: this.options.voiceSample
+            ? {
+                // Replicated voice wins over voiceName when both are
+                // set: the owner explicitly recorded/supplied this
+                // voice, so it is the one they mean to use. The
+                // sample goes ONLY in this setup message (10-20 s of
+                // PCM) — there is no separate upload or training.
+                replicatedVoiceConfig: {
+                  voiceSampleAudio: this.options.voiceSample.pcm24k.toString("base64"),
+                  mimeType: this.options.voiceSample.mimeType,
+                },
+              }
+            : {
+                prebuiltVoiceConfig: { voiceName: this.options.voiceName ?? "Kore" },
+              },
         },
       },
       systemInstruction: {
