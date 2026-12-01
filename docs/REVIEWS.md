@@ -147,3 +147,72 @@ fakes, AudioBridge path and latency CLI all predate its answer.
 Deferred honestly: durable webhook event-id deduplication across
 restarts (in-memory only today) — recorded here as a known Phase 2
 item rather than silently claimed.
+
+## Round 3 — Voice plan review (2026-12-01)
+
+Subject: the custom (replicated) voice plan — record a 10-20 s
+sample, load it via `VOICE_SAMPLE_PATH`, and send
+`replicated_voice_config` in every `gemini-3.8-live` session
+setup on the free AI Studio key.
+
+Verdicts:
+- **ChatGPT (Thinking): reject as written.** Build the call agent
+  around a reliable prebuilt voice first; keep the replicated
+  voice behind a feature flag, enabled only after Google confirms
+  access on the chosen API surface.
+- **Gemini (max): adopt with changes** — the same substance:
+  replicated voice does not work on the Developer API Live path;
+  use a prebuilt voice + persona prompt now, gate the sample.
+
+Verified against primary sources (the finding both reviewers
+converged on, confirmed independently):
+
+- **Replicated voice is NOT supported on `gemini-3.8-live` via
+  the Gemini Developer API.** The setup field is accepted without
+  error but silently ignored. Google staff answer, official AI
+  Developers Forum, 2026-10-27: custom voice replication
+  (`replicated_voice_config`, and stored voices from
+  `POST /v1beta/voices`) is supported on the TTS models
+  (`gemini-3.8-flash-tts`, `gemini-3.8-flash-lite-tts`), not on
+  Live through the Developer API. On Vertex AI it exists but is
+  restricted to allowlisted projects.
+- **Resumption handles must not cross models.** Both reviewers
+  flagged it; Google's documentation treats the model as fixed
+  for a session and its resumption examples reconnect to the
+  same model. Fix applied: `RoutedGeminiSession` now connects a
+  failover session fresh, with no handle; handles are used only
+  on the same-model GoAway path inside `GeminiLiveSession`.
+- **Model-ID correction.** The router's backup IDs
+  (`gemini-3-flash-live`, `gemini-2.5-flash-native-audio`) were
+  Vertex-style IDs. The Developer API IDs are
+  `gemini-3.1-flash-live-preview` and
+  `gemini-2.5-flash-native-audio-preview-12-2025`. Router and
+  tests updated.
+
+Accepted and implemented (see `docs/VOICE-PLAN.md` for the full
+plan): default prebuilt voice changed Kore → Leda; sample sending
+gated behind `VOICE_REPLICATION=on` (default off, startup log
+line when a sample is loaded but unused); Nepali persona rules
+added to the system instruction (Kathmandu Nepali, तपाईं
+register, no Hindi substitution, Nepali number/rupee/date
+pronunciation, consistent voice); pre-recorded greeting/farewell
+clips recorded as a bridge idea for the device-glue phase.
+
+Left UNVERIFIED (recorded, not acted on):
+- The alleged `gemini-3.1-flash-live-preview` bug in which
+  `speechConfig` is silently ignored on that model — claimed by
+  one reviewer, no primary source found. Phase 0 will hear it if
+  it is real.
+- The report that the preview model IDs were slated for
+  retirement in Nov 2026 — unverified. Harmless by design either
+  way: a failed backup connect is marked unhealthy and the router
+  continues down the chain.
+
+**Lesson:** the original replicated-voice feature was built from
+Vertex AI documentation while the runtime calls the Developer
+API. Same model name, different surface, different feature set —
+and the failure mode is silent acceptance, so nothing would ever
+have errored. Rule going forward: for every Gemini feature, check
+which API surface the doc page belongs to before building on it,
+and treat "accepted without error" as no evidence the feature
+ran.

@@ -9,7 +9,11 @@ import {
   parseVoiceSample,
   VOICE_SAMPLE_MIME_TYPE,
 } from "../src/gemini/voiceSample";
-import { GeminiLiveSession, type LiveSocket } from "../src/gemini/liveSession";
+import {
+  GeminiLiveSession,
+  buildSystemInstruction,
+  type LiveSocket,
+} from "../src/gemini/liveSession";
 import { loadConfig } from "../src/config";
 
 /** Build a standard 44-byte-header WAV buffer of constant-amplitude PCM. */
@@ -112,9 +116,9 @@ function setupPayload(sessionOptions: Record<string, unknown>): Record<string, a
   return JSON.parse(socket.sent[0]).setup;
 }
 
-test("setup: with a voice sample, payload uses replicated_voice_config only", () => {
+test("setup: sample + VOICE_REPLICATION on -> payload uses replicated_voice_config only", () => {
   const sample = parseVoiceSample(wavBuffer(15, 24000), "ok.wav");
-  const setup = setupPayload({ voiceSample: sample, voiceName: "Leda" });
+  const setup = setupPayload({ voiceSample: sample, voiceName: "Leda", voiceReplicationEnabled: true });
   const voiceConfig = setup.generationConfig.speechConfig.voiceConfig;
   assert.ok(voiceConfig.replicatedVoiceConfig, "replicatedVoiceConfig must be present");
   assert.equal(voiceConfig.replicatedVoiceConfig.mimeType, "audio/pcm;rate=24000");
@@ -125,14 +129,29 @@ test("setup: with a voice sample, payload uses replicated_voice_config only", ()
   assert.equal(voiceConfig.prebuiltVoiceConfig, undefined);
 });
 
-test("setup: without a sample, prebuilt path is unchanged (default Kore)", () => {
+test("setup: sample present but replication OFF (default) -> prebuilt voice, sample NOT sent", () => {
+  const sample = parseVoiceSample(wavBuffer(15, 24000), "ok.wav");
+  // No voiceReplicationEnabled flag at all: the Developer API would
+  // silently ignore the sample, so it must not be in the payload.
+  const setup = setupPayload({ voiceSample: sample });
+  const voiceConfig = setup.generationConfig.speechConfig.voiceConfig;
+  assert.equal(voiceConfig.replicatedVoiceConfig, undefined);
+  assert.deepEqual(voiceConfig, { prebuiltVoiceConfig: { voiceName: "Leda" } });
+
+  const setupNamed = setupPayload({ voiceSample: sample, voiceName: "Aoede", voiceReplicationEnabled: false });
+  assert.deepEqual(setupNamed.generationConfig.speechConfig.voiceConfig, {
+    prebuiltVoiceConfig: { voiceName: "Aoede" },
+  });
+});
+
+test("setup: without a sample, prebuilt path is unchanged (default Leda)", () => {
   const setup = setupPayload({});
   const voiceConfig = setup.generationConfig.speechConfig.voiceConfig;
-  assert.deepEqual(voiceConfig, { prebuiltVoiceConfig: { voiceName: "Kore" } });
+  assert.deepEqual(voiceConfig, { prebuiltVoiceConfig: { voiceName: "Leda" } });
 
-  const setupLeda = setupPayload({ voiceName: "Leda" });
-  assert.deepEqual(setupLeda.generationConfig.speechConfig.voiceConfig, {
-    prebuiltVoiceConfig: { voiceName: "Leda" },
+  const setupKore = setupPayload({ voiceName: "Kore" });
+  assert.deepEqual(setupKore.generationConfig.speechConfig.voiceConfig, {
+    prebuiltVoiceConfig: { voiceName: "Kore" },
   });
 });
 
@@ -142,6 +161,14 @@ test("config: VOICE_SAMPLE_PATH unset -> voiceSample null", () => {
   const config = loadConfig({});
   assert.equal(config.voiceSample, null);
   assert.equal(config.voiceName, null);
+});
+
+test("config: VOICE_REPLICATION defaults off; only the exact value 'on' enables it", () => {
+  assert.equal(loadConfig({}).voiceReplicationEnabled, false);
+  assert.equal(loadConfig({ VOICE_REPLICATION: "off" }).voiceReplicationEnabled, false);
+  assert.equal(loadConfig({ VOICE_REPLICATION: "true" }).voiceReplicationEnabled, false);
+  assert.equal(loadConfig({ VOICE_REPLICATION: "1" }).voiceReplicationEnabled, false);
+  assert.equal(loadConfig({ VOICE_REPLICATION: "on" }).voiceReplicationEnabled, true);
 });
 
 test("config: missing sample file in live mode is a clear startup error", () => {
@@ -180,4 +207,19 @@ test("config: valid sample file loads at startup; VOICE_NAME flows through", () 
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+// -- (d) system instruction: Nepali persona ----------------------------
+
+test("system instruction: Nepali persona rules are present alongside the existing rules", () => {
+  const instruction = buildSystemInstruction(null);
+  // Pre-existing rules stay.
+  assert.match(instruction, /AI assistant/);
+  assert.match(instruction, /NEVER invent prices/);
+  // Round-3 persona rules.
+  assert.match(instruction, /natural Kathmandu Nepali/);
+  assert.match(instruction, /तपाईं/);
+  assert.match(instruction, /Never substitute Hindi words or Hindi-style pronunciation/);
+  assert.match(instruction, /रुपैयाँ/);
+  assert.match(instruction, /consistent voice and pronunciation/);
 });

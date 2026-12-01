@@ -28,34 +28,51 @@ npm run preflight      # must PASS before you deploy (it FAILS until .env exists
 
 ### Optional: the agent's voice
 
-Two optional `.env` settings choose how the agent sounds:
+Three optional `.env` settings choose how the agent sounds:
 
-- `VOICE_NAME` — a prebuilt Gemini voice (default `Kore`). Any of the
-  30 Live API voice names works.
-- `VOICE_SAMPLE_PATH` — a **custom (replicated) voice**: a short
-  recording of a real person, which the model then speaks in for
-  every call. When set, it overrides `VOICE_NAME`.
+- `VOICE_NAME` — a prebuilt Gemini voice (default `Leda`). Any of the
+  30 Live API voice names works. **This is the voice the agent
+  actually uses on the Gemini Developer API (AI Studio key).**
+- `VOICE_SAMPLE_PATH` — a **custom (replicated) voice** recording.
+  The file is loaded and validated at startup exactly as described
+  below, but read the gate note before expecting to hear it.
+- `VOICE_REPLICATION` — the gate for actually sending the sample.
+  Default `off`. **On the Gemini Developer API, `gemini-3.8-live`
+  accepts `replicated_voice_config` but silently ignores it** —
+  voice replication there works only on the TTS models; on Live it
+  requires Vertex AI with an allowlisted project (verified; see
+  `docs/VOICE-PLAN.md`). So on the AI Studio key, leave this `off`:
+  the prebuilt voice is used, the sample is not uploaded, and the
+  server logs one startup line saying so. Set it to `on` only on a
+  Vertex/allowlisted deployment, where the sample then overrides
+  `VOICE_NAME`.
 
-To supply a custom voice:
+To supply a custom voice (for the future Vertex path — recording
+it now means it is ready, and the same speaker can also record the
+greeting/farewell clips described in `docs/VOICE-PLAN.md`):
 
-1. **Get the speaker's permission.** The recording is a person's
-   voice likeness — only use a voice you have the speaker's consent
-   to use (your own, a team member's, a hired voice artist's).
-2. **Record 10-20 seconds** of that one speaker, in a quiet room,
-   speaking naturally — no "radio voice". Google recommends a
-   storyteller-style read (a few sentences with some emotion and
-   range) for the best replication quality. For Nepali calls, record
-   the sample **in Nepali**.
+1. **Get the speaker's permission** — a written, revocable release
+   covering AI replication of their voice, commercial use on live
+   calls, and sending the sample to Google. The recording is a
+   person's voice likeness: only use a voice you have the speaker's
+   consent to use (your own, a team member's, a hired voice
+   artist's).
+2. **Record ~15 seconds** (inside the 10-20 s window) of that one
+   speaker, in a quiet room, speaking naturally — no "radio voice".
+   Google recommends a storyteller-style read (a few sentences with
+   some emotion and range) for the best replication quality. For
+   Nepali calls, record the sample **in Nepali**.
 3. **Save it as WAV, mono, 16-bit PCM** (24 kHz preferred; 16 /
-   44.1 / 48 kHz are accepted and resampled at startup). A
-   headerless raw PCM file at 24 kHz also works, but WAV is safer
-   because the format is declared in the file.
+   44.1 / 48 kHz are accepted and resampled at startup). Prefer the
+   lossless WAV original over an MP3 export. A headerless raw PCM
+   file at 24 kHz also works, but WAV is safer because the format
+   is declared in the file.
 4. **Set `VOICE_SAMPLE_PATH`** to the file's path on the server and
    restart. The file is loaded and validated at startup — a missing,
    stereo, or wrong-length file aborts the server with a
    plain-language error instead of failing the first call. There is
-   no upload or training step: the sample is sent once inside each
-   session's setup message.
+   no upload or training step: when the gate is on, the sample is
+   sent once inside each session's setup message.
 
 ### Run it — Docker route
 

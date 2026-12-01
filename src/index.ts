@@ -66,22 +66,29 @@ export interface AdminDeps {
  * INTEGRATION POINT (Phase 1 live wiring): build the Gemini side for
  * one live call. The returned RoutedGeminiSession is already started
  * on the router's pick for the call and fails over mid-call on quota
- * (429) / disconnect — 3.8 Live -> 3 Flash Live -> 2.5 Native Audio
- * -> safe fallback — all on the SAME GEMINI_API_KEY (a free AI Studio
- * key works for testing; switch to a paid key before real customer
- * calls). Returns null when no API key is configured, so callers
- * must safe-fallback instead of inventing a session.
+ * (429) / disconnect — 3.8 Live -> 3.1 Flash Live Preview -> 2.5
+ * Native Audio Preview -> safe fallback — all on the SAME
+ * GEMINI_API_KEY (a free AI Studio key works for testing; switch to
+ * a paid key before real customer calls). Returns null when no API
+ * key is configured, so callers must safe-fallback instead of
+ * inventing a session.
  *
  * Voice: the config's voice settings flow into every session the
- * router creates — VOICE_NAME picks a prebuilt voice, and a loaded
- * VOICE_SAMPLE_PATH recording (config.voiceSample) makes every model
- * in the chain speak in that replicated voice instead. Per-call
- * sessionOptions win over the config values when both are given.
+ * router creates — VOICE_NAME picks a prebuilt voice (default
+ * "Leda"). A loaded VOICE_SAMPLE_PATH recording (config.voiceSample)
+ * is only SENT as a replicated voice when VOICE_REPLICATION=on:
+ * the Gemini Developer API silently ignores replicated voices on
+ * Live, so on the AI Studio key the prebuilt voice is used and the
+ * sample stays ready for a future Vertex move (docs/VOICE-PLAN.md).
+ * Per-call sessionOptions win over the config values when both are
+ * given.
  *
  * The /device handler below constructs one of these per call (with
  * the shared admin router) and hands it to CallOrchestrator as its
  * GeminiSide once Phase 0 device verification lands.
  */
+let voiceGateNoticeLogged = false;
+
 export function createLiveGeminiSide(
   config: AppConfig,
   router: ModelRouter,
@@ -92,6 +99,16 @@ export function createLiveGeminiSide(
   const merged: GeminiSessionBaseOptions = { ...sessionOptions, apiKey: config.geminiApiKey };
   if (merged.voiceName === undefined && config.voiceName) merged.voiceName = config.voiceName;
   if (merged.voiceSample === undefined && config.voiceSample) merged.voiceSample = config.voiceSample;
+  if (merged.voiceReplicationEnabled === undefined) {
+    merged.voiceReplicationEnabled = config.voiceReplicationEnabled;
+  }
+  if (config.voiceSample && !merged.voiceReplicationEnabled && !voiceGateNoticeLogged) {
+    voiceGateNoticeLogged = true;
+    logger.warn("voice_replication_off", {
+      message:
+        "Custom voice sample loaded but VOICE_REPLICATION is off, so the prebuilt voice will be used (the Gemini Developer API ignores replicated voices on Live — see docs/VOICE-PLAN.md).",
+    });
+  }
   return createRoutedGeminiSide({
     router,
     callId,

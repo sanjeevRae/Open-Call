@@ -4,9 +4,9 @@
  *
  *   Gemini 3.8 Live available? ──yes──▶ start session on it
  *        │no
- *   Gemini 3 Flash Live available? ──yes──▶ start session on it
+ *   Gemini 3.1 Flash Live Preview available? ──yes──▶ start session on it
  *        │no
- *   Gemini 2.5 Native Audio available? ──yes──▶ start session on it
+ *   Gemini 2.5 Native Audio Preview available? ──yes──▶ start session on it
  *        │no
  *   Local AI available? ──yes──▶ start session on it
  *        │no
@@ -50,19 +50,24 @@ export interface AsyncModelInfo {
 /**
  * Live-call candidates, in fallback order.
  *
- * NOTE on backup2: `gemini-2.5-flash-native-audio` is the legacy
- * preview model. Current Google docs make `gemini-3.8-live` the
- * default Live model and the 2.5 native-audio line is a
- * deprecation risk (see docs/RESEARCH.md / docs/REVIEWS.md). It is
- * kept as the last cloud resort because the owner's diagram lists
- * it — but if Google retires it, reportFailure() will simply mark
- * it unhealthy and the router falls through to local / safe
- * fallback. Do not promote it above backup2.
+ * These are the Gemini Developer API (AI Studio) model IDs — the
+ * surface this server actually calls. Vertex AI uses DIFFERENT IDs
+ * for the same models; do not copy IDs from Vertex documentation
+ * (that mix-up is what produced the original backup IDs here, and
+ * the replicated-voice feature built from Vertex docs — see
+ * docs/VOICE-PLAN.md and docs/REVIEWS.md Round 3).
+ *
+ * NOTE on the backups: both are preview models. An UNVERIFIED
+ * report says the preview IDs were slated for retirement in
+ * Nov 2026. That is fine by design: if a backup's connect fails,
+ * reportFailure() marks it unhealthy and the router simply
+ * continues down the chain to local / safe fallback. Do not promote
+ * either backup above its slot without re-checking availability.
  */
 export const LIVE_CANDIDATES: readonly LiveModelCandidate[] = [
   { id: "gemini-3.8-live", role: "primary" },
-  { id: "gemini-3-flash-live", role: "backup1" },
-  { id: "gemini-2.5-flash-native-audio", role: "backup2" },
+  { id: "gemini-3.1-flash-live-preview", role: "backup1" },
+  { id: "gemini-2.5-flash-native-audio-preview-12-2025", role: "backup2" },
   { id: "local", role: "local" },
 ];
 

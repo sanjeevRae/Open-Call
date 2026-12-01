@@ -13,7 +13,7 @@ export interface AppConfig {
   deviceAuthSecret: string | null;
   port: number;
   liveMode: boolean;
-  /** Prebuilt Gemini voice name (VOICE_NAME); null -> session default ("Kore"). */
+  /** Prebuilt Gemini voice name (VOICE_NAME); null -> session default ("Leda"). */
   voiceName: string | null;
   /**
    * Replicated (custom) voice loaded from VOICE_SAMPLE_PATH, already
@@ -21,6 +21,16 @@ export interface AppConfig {
    * Null when no sample is configured. The audio itself is never logged.
    */
   voiceSample: VoiceSample | null;
+  /**
+   * Master switch for actually SENDING the replicated voice in Live
+   * session setup (VOICE_REPLICATION=on). Default off: the Gemini
+   * Developer API (AI Studio key) accepts replicated_voice_config on
+   * gemini-3.8-live but silently ignores it — replication only works
+   * on the TTS models and on Vertex AI for allowlisted projects
+   * (see docs/VOICE-PLAN.md). The sample is still loaded/validated
+   * at startup either way, so a future Vertex move needs no rework.
+   */
+  voiceReplicationEnabled: boolean;
   /** Local open-source AI pipeline (Kriti -> Qwen -> Swar). Default off. */
   localAiEnabled: boolean;
   kritiUrl: string | null;
@@ -71,6 +81,7 @@ export function loadConfig(
     liveMode: requireLive,
     voiceName: env.VOICE_NAME?.trim() || null,
     voiceSample,
+    voiceReplicationEnabled: env.VOICE_REPLICATION?.trim() === "on",
     // Local AI stays disabled unless explicitly switched on AND the
     // model server URLs are provided by the owner (see src/ai/localAi.ts).
     // Parsed here, unused while disabled.

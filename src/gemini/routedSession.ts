@@ -10,12 +10,21 @@
  * unexpectedly, the call automatically switches to the next model in
  * the router chain:
  *
- *   gemini-3.8-live -> gemini-3-flash-live
- *     -> gemini-2.5-flash-native-audio -> local -> SAFE FALLBACK
+ *   gemini-3.8-live -> gemini-3.1-flash-live-preview
+ *     -> gemini-2.5-flash-native-audio-preview-12-2025
+ *     -> local -> SAFE FALLBACK
  *
  * ("local" is not a Gemini session — if the router ever selects it,
  * this class skips past it; a live local pipeline is a different
  * GeminiSide implementation, see src/ai/localAi.ts.)
+ *
+ * Resumption-handle rule: a session-resumption handle belongs to
+ * ONE model only. Same-model reconnects (the GoAway path inside
+ * GeminiLiveSession) reuse the handle; a CROSS-MODEL switch always
+ * connects the new session fresh, with NO handle. Server-side state
+ * (customer profile, knowledge base) persists across the switch —
+ * the conversation's audio context does not, and must not be
+ * pretended to.
  *
  * Switching rules:
  * - Only quota/rate-limit errors and unexpected disconnects switch.
@@ -268,7 +277,6 @@ export class RoutedGeminiSession extends EventEmitter {
       return;
     }
 
-    const handle = this.captureResumptionHandle();
     const next = this.nextUsableModel(this.router.failoverCall(this.callId, kind));
     this.teardownInner();
     if (next === null) {
@@ -279,7 +287,10 @@ export class RoutedGeminiSession extends EventEmitter {
     this.switchesUsed += 1;
     this.log.warn("routed_model_switch", { callId: this.callId, from, to: next, kind });
     this.emit("modelSwitch", { from, to: next, kind } satisfies ModelSwitchEvent);
-    this.attach(next, handle);
+    // Fresh session on the new model: the old model's resumption
+    // handle is deliberately NOT carried across (handles are
+    // same-model only — see the header comment).
+    this.attach(next);
   }
 
   private exhaust(cause: Error): void {
@@ -292,14 +303,6 @@ export class RoutedGeminiSession extends EventEmitter {
     return new Error(
       `All Gemini models unavailable for call ${this.callId} — safe fallback required. Last failure: ${detail}`,
     );
-  }
-
-  private captureResumptionHandle(): string | undefined {
-    try {
-      return this.inner?.getResumptionHandle?.() ?? undefined;
-    } catch {
-      return undefined;
-    }
   }
 
   private teardownInner(): void {

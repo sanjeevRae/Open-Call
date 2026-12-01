@@ -25,16 +25,16 @@ test("primary selection: gemini-3.8-live is picked first", () => {
 test("candidate order matches the diagram flowchart", () => {
   assert.deepEqual(
     LIVE_CANDIDATES.map((c) => c.id),
-    ["gemini-3.8-live", "gemini-3-flash-live", "gemini-2.5-flash-native-audio", "local"],
+    ["gemini-3.8-live", "gemini-3.1-flash-live-preview", "gemini-2.5-flash-native-audio-preview-12-2025", "local"],
   );
 });
 
-test("429 on the primary -> failover to backup1 (gemini-3-flash-live)", () => {
+test("429 on the primary -> failover to backup1 (gemini-3.1-flash-live-preview)", () => {
   const router = new ModelRouter();
   assert.equal(router.getModelForCall("call-1"), "gemini-3.8-live");
   const next = router.failoverCall("call-1", "429");
-  assert.equal(next, "gemini-3-flash-live");
-  assert.equal(router.pinnedModel("call-1"), "gemini-3-flash-live");
+  assert.equal(next, "gemini-3.1-flash-live-preview");
+  assert.equal(router.pinnedModel("call-1"), "gemini-3.1-flash-live-preview");
   const primary = router.getStatus().find((m) => m.id === "gemini-3.8-live");
   assert.equal(primary?.health, "unhealthy");
   assert.equal(primary?.lastError, "429");
@@ -43,8 +43,8 @@ test("429 on the primary -> failover to backup1 (gemini-3-flash-live)", () => {
 test("all models down -> null, so the caller safe-fallbacks", () => {
   const router = new ModelRouter(); // local AI disabled by default
   router.reportFailure("gemini-3.8-live", "5xx");
-  router.reportFailure("gemini-3-flash-live", "timeout");
-  router.reportFailure("gemini-2.5-flash-native-audio", "disconnect");
+  router.reportFailure("gemini-3.1-flash-live-preview", "timeout");
+  router.reportFailure("gemini-2.5-flash-native-audio-preview-12-2025", "disconnect");
   assert.equal(router.selectModel(), null);
   assert.equal(router.getModelForCall("call-x"), null);
 });
@@ -53,7 +53,7 @@ test("cooldown expiry re-admits the primary (fake clock)", () => {
   const clock = fakeClock();
   const router = new ModelRouter({ cooldownMs: 60_000, now: clock.now });
   router.reportFailure("gemini-3.8-live", "429");
-  assert.equal(router.selectModel(), "gemini-3-flash-live");
+  assert.equal(router.selectModel(), "gemini-3.1-flash-live-preview");
   clock.advance(59_999);
   assert.equal(router.isAvailable("gemini-3.8-live"), false);
   clock.advance(2);
@@ -76,7 +76,7 @@ test("reportSuccess marks healthy and clears the error/cooldown", () => {
 test("quota cap skips a model", () => {
   const router = new ModelRouter({ quotaCaps: { "gemini-3.8-live": 1 } });
   assert.equal(router.selectModel(), "gemini-3.8-live"); // consumes the one slot
-  assert.equal(router.selectModel(), "gemini-3-flash-live"); // primary now at cap
+  assert.equal(router.selectModel(), "gemini-3.1-flash-live-preview"); // primary now at cap
   const primary = router.getStatus().find((m) => m.id === "gemini-3.8-live");
   assert.equal(primary?.quotaCap, 1);
   assert.equal(primary?.available, false);
@@ -88,13 +88,13 @@ test("per-call stickiness: same model until explicit failover", () => {
   const first = router.getModelForCall("call-9");
   assert.equal(first, "gemini-3.8-live");
   // Other models changing health must not move a pinned call.
-  router.reportSuccess("gemini-3-flash-live");
-  router.reportFailure("gemini-2.5-flash-native-audio", "other");
+  router.reportSuccess("gemini-3.1-flash-live-preview");
+  router.reportFailure("gemini-2.5-flash-native-audio-preview-12-2025", "other");
   assert.equal(router.getModelForCall("call-9"), "gemini-3.8-live");
   assert.equal(router.getModelForCall("call-9"), "gemini-3.8-live");
   // Only the explicit failover advances it.
-  assert.equal(router.failoverCall("call-9", "disconnect"), "gemini-3-flash-live");
-  assert.equal(router.getModelForCall("call-9"), "gemini-3-flash-live");
+  assert.equal(router.failoverCall("call-9", "disconnect"), "gemini-3.1-flash-live-preview");
+  assert.equal(router.getModelForCall("call-9"), "gemini-3.1-flash-live-preview");
   router.endCall("call-9");
   assert.equal(router.pinnedModel("call-9"), null);
 });
@@ -102,8 +102,8 @@ test("per-call stickiness: same model until explicit failover", () => {
 test("failover exhausts the pool -> null (safe fallback), pin released", () => {
   const router = new ModelRouter(); // local disabled
   assert.equal(router.getModelForCall("call-z"), "gemini-3.8-live");
-  assert.equal(router.failoverCall("call-z", "5xx"), "gemini-3-flash-live");
-  assert.equal(router.failoverCall("call-z", "5xx"), "gemini-2.5-flash-native-audio");
+  assert.equal(router.failoverCall("call-z", "5xx"), "gemini-3.1-flash-live-preview");
+  assert.equal(router.failoverCall("call-z", "5xx"), "gemini-2.5-flash-native-audio-preview-12-2025");
   assert.equal(router.failoverCall("call-z", "5xx"), null);
   assert.equal(router.pinnedModel("call-z"), null);
 });
@@ -112,14 +112,14 @@ test("local candidate is selectable only when enabled", () => {
   const clock = fakeClock();
   const off = new ModelRouter({ now: clock.now });
   off.reportFailure("gemini-3.8-live", "5xx");
-  off.reportFailure("gemini-3-flash-live", "5xx");
-  off.reportFailure("gemini-2.5-flash-native-audio", "5xx");
+  off.reportFailure("gemini-3.1-flash-live-preview", "5xx");
+  off.reportFailure("gemini-2.5-flash-native-audio-preview-12-2025", "5xx");
   assert.equal(off.selectModel(), null);
 
   const on = new ModelRouter({ localAiEnabled: true, now: clock.now });
   on.reportFailure("gemini-3.8-live", "5xx");
-  on.reportFailure("gemini-3-flash-live", "5xx");
-  on.reportFailure("gemini-2.5-flash-native-audio", "5xx");
+  on.reportFailure("gemini-3.1-flash-live-preview", "5xx");
+  on.reportFailure("gemini-2.5-flash-native-audio-preview-12-2025", "5xx");
   assert.equal(on.selectModel(), "local");
 });
 

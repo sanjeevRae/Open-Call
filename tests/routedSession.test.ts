@@ -12,8 +12,8 @@ import {
 import { Logger } from "../src/log";
 
 const PRIMARY = "gemini-3.8-live";
-const BACKUP1 = "gemini-3-flash-live";
-const BACKUP2 = "gemini-2.5-flash-native-audio";
+const BACKUP1 = "gemini-3.1-flash-live-preview";
+const BACKUP2 = "gemini-2.5-flash-native-audio-preview-12-2025";
 
 class FakeAdapter extends EventEmitter {
   readonly sent: Buffer[] = [];
@@ -109,8 +109,10 @@ test("(b) quota error on primary -> switch to backup1, audio follows, router rec
   assert.equal(created.length, 2);
   assert.equal(created[1].model, BACKUP1);
   assert.equal(created[1].connectCalls, 1);
-  // The new session resumed with the previous session's handle.
-  assert.equal(created[1].connectedWith, `handle-for-${PRIMARY}`);
+  // Cross-model switch = FRESH session: the previous model's
+  // resumption handle must NOT be passed (handles are same-model
+  // only, even though the old adapter could have supplied one).
+  assert.equal(created[1].connectedWith, undefined);
   assert.equal(created[0].closedFlag, true);
   assert.deepEqual(switches, [{ from: PRIMARY, to: BACKUP1, kind: "429" }]);
   assert.equal(side.model, BACKUP1);

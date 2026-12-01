@@ -28,8 +28,8 @@ test("router treats disabled local AI as unavailable (config default off)", () =
   // With every cloud model failed, the router must NOT fall through
   // to the disabled local pipeline — it returns null (safe fallback).
   router.reportFailure("gemini-3.8-live", "5xx");
-  router.reportFailure("gemini-3-flash-live", "5xx");
-  router.reportFailure("gemini-2.5-flash-native-audio", "5xx");
+  router.reportFailure("gemini-3.1-flash-live-preview", "5xx");
+  router.reportFailure("gemini-2.5-flash-native-audio-preview-12-2025", "5xx");
   assert.equal(router.selectModel(), null);
 });
 

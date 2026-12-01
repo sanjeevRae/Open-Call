@@ -54,11 +54,20 @@ export interface GeminiLiveSessionOptions {
   voiceName?: string;
   /**
    * Replicated (custom) voice sample — see src/gemini/voiceSample.ts.
-   * When set, the session speaks in the recorded voice and voiceName
-   * is ignored: an explicit recording the owner supplied always wins
-   * over a prebuilt voice name.
+   * The sample is only SENT when voiceReplicationEnabled is also
+   * true (see below); otherwise the prebuilt voice is used.
    */
   voiceSample?: VoiceSample | null;
+  /**
+   * Whether to actually send replicatedVoiceConfig in the setup.
+   * Default false. The Gemini Developer API (AI Studio key) accepts
+   * the field on gemini-3.8-live but silently ignores it — voice
+   * replication there works only on the TTS models; on Live it
+   * requires Vertex AI with an allowlisted project (Google staff,
+   * AI Developers Forum, 2026-10-27; see docs/VOICE-PLAN.md). Only
+   * enable on a Vertex/allowlisted deployment.
+   */
+  voiceReplicationEnabled?: boolean;
   socketFactory?: LiveSocketFactory;
   tracker?: LatencyTracker;
   autoReconnectOnGoAway?: boolean;
@@ -85,6 +94,10 @@ export function buildSystemInstruction(kb: KnowledgeBase | null | undefined): st
     `NEVER invent prices, discounts, times, availability, or any fact. If it is not in the knowledge base, it does not exist.`,
     `Keep answers short and natural for a phone call: one or two sentences at a time.`,
     `Speak in the customer's language (Nepali or English) and match it.`,
+    `When speaking Nepali, use natural Kathmandu Nepali with the respectful तपाईं register.`,
+    `Never substitute Hindi words or Hindi-style pronunciation for Nepali.`,
+    `Pronounce numbers, prices in rupees (रुपैयाँ) and dates in natural Nepali.`,
+    `Keep a consistent voice and pronunciation throughout the call.`,
   ].join("\n");
 }
 
@@ -178,25 +191,31 @@ export class GeminiLiveSession {
   }
 
   private buildSetup(): Record<string, unknown> {
+    // The replicated voice is sent ONLY when explicitly enabled:
+    // on the Gemini Developer API the field is accepted but silently
+    // ignored, so sending it by default would waste ~1 MB of setup
+    // payload per session and pretend a custom voice is in use when
+    // it is not (see docs/VOICE-PLAN.md). When enabled (Vertex /
+    // allowlisted), the sample wins over voiceName: the owner
+    // explicitly recorded/supplied this voice. The sample goes ONLY
+    // in this setup message (10-20 s of PCM) — there is no separate
+    // upload or training.
+    const useReplicatedVoice =
+      this.options.voiceReplicationEnabled === true && Boolean(this.options.voiceSample);
     return {
       model: `models/${this.options.model ?? GEMINI_LIVE_MODEL}`,
       generationConfig: {
         responseModalities: ["AUDIO"],
         speechConfig: {
-          voiceConfig: this.options.voiceSample
+          voiceConfig: useReplicatedVoice
             ? {
-                // Replicated voice wins over voiceName when both are
-                // set: the owner explicitly recorded/supplied this
-                // voice, so it is the one they mean to use. The
-                // sample goes ONLY in this setup message (10-20 s of
-                // PCM) — there is no separate upload or training.
                 replicatedVoiceConfig: {
-                  voiceSampleAudio: this.options.voiceSample.pcm24k.toString("base64"),
-                  mimeType: this.options.voiceSample.mimeType,
+                  voiceSampleAudio: this.options.voiceSample!.pcm24k.toString("base64"),
+                  mimeType: this.options.voiceSample!.mimeType,
                 },
               }
             : {
-                prebuiltVoiceConfig: { voiceName: this.options.voiceName ?? "Kore" },
+                prebuiltVoiceConfig: { voiceName: this.options.voiceName ?? "Leda" },
               },
         },
       },
