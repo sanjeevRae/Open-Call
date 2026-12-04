@@ -25,6 +25,13 @@ business facts of its own and makes **no** call decisions.
 
 ## Endpoints (one base URL, `NEPVOICE_URL`)
 
+> **How the connection is established:** an admin enters this base
+> URL in the Open-Call admin dashboard (or it comes from
+> `NEPVOICE_URL`); before saving it, Open-Call probes
+> `GET /health` and expects `{ ok: true }` — an unhealthy URL is
+> never saved. See `docs/SETUP.md`, "Connect NepVoice from the
+> admin dashboard".
+
 ### `GET /health`
 
 Response `200` with JSON body:

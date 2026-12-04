@@ -6,6 +6,11 @@
  * - GET /admin             -> admin dashboard shell (vanilla JS, no build step)
  * - GET /api/admin/*       -> bearer-authenticated JSON: models/quotas,
  *                             customers, analytics, live calls
+ * - /api/admin/nepvoice    -> NepVoice connection: GET status (fresh
+ *                             health probe), POST connect (probe +
+ *                             save the URL), POST disconnect. The
+ *                             admin-saved URL lives in EngineSettings
+ *                             and overrides `.env` at call time.
  * - WS  /device            -> authenticated device channel placeholder.
  *                             Each connection gets its own AudioBridge;
  *                             Phase 1 wires it to the call's AI side
@@ -34,7 +39,8 @@ import {
 import { CustomerStore } from "./memory/customerStore";
 import { ActiveCallRegistry, sharedCallRegistry } from "./call/registry";
 import { DASHBOARD_HTML } from "./admin/dashboard";
-import { HttpNepVoicePipeline } from "./ai/nepvoiceClient";
+import { EngineSettings } from "./admin/engineSettings";
+import { HttpNepVoicePipeline, probeNepVoiceHealth } from "./ai/nepvoiceClient";
 import { CascadeSession } from "./call/cascadeSession";
 import type { GeminiSide } from "./call/orchestrator";
 import type { KnowledgeBase } from "./kb/knowledgeBase";
@@ -126,19 +132,28 @@ export function createLiveGeminiSide(
  * Build the NepVoice side for one live call (the PRIMARY engine
  * since the 2026-12-04 decision): a CascadeSession over an
  * HttpNepVoicePipeline pointed at the owner's self-hosted NepVoice
- * service (NEPVOICE_URL; contract in docs/NEPVOICE-INTEGRATION.md).
- * The session plugs into CallOrchestrator through the same
- * GeminiSide shape the Gemini adapter uses. Returns null when the
- * engine is not nepvoice or no URL is configured, so callers must
- * safe-fallback instead of inventing a session.
+ * service (contract in docs/NEPVOICE-INTEGRATION.md). The session
+ * plugs into CallOrchestrator through the same GeminiSide shape
+ * the Gemini adapter uses. Returns null when the engine is not
+ * nepvoice or no URL is configured, so callers must safe-fallback
+ * instead of inventing a session.
+ *
+ * The URL is resolved AT CALL TIME: when `settings` (the admin
+ * engine-settings store) is given, an admin-connected URL wins over
+ * the `.env` NEPVOICE_URL — that is what makes the dashboard's
+ * Connect flow take effect on the next call with no restart.
+ * Without `settings`, the `.env` value is used, exactly as before.
  */
 export function createNepVoiceSide(
   config: AppConfig,
   callId: string,
   kb?: KnowledgeBase | null,
+  settings?: EngineSettings | null,
 ): CascadeSession | null {
-  if (config.aiEngine !== "nepvoice" || !config.nepvoiceUrl) return null;
-  const pipeline = new HttpNepVoicePipeline({ baseUrl: config.nepvoiceUrl });
+  if (config.aiEngine !== "nepvoice") return null;
+  const url = settings ? settings.effectiveNepvoiceUrl(config).url : config.nepvoiceUrl;
+  if (!url) return null;
+  const pipeline = new HttpNepVoicePipeline({ baseUrl: url });
   return new CascadeSession({ pipeline, kb: kb ?? null, callId });
 }
 
@@ -146,7 +161,8 @@ export function createNepVoiceSide(
  * Build the AI side for one live call, chosen by config.aiEngine:
  * NepVoice (primary) when AI_ENGINE=nepvoice, the model-routed
  * Gemini session when AI_ENGINE=gemini. Returns null when the
- * selected engine is not configured.
+ * selected engine is not configured. `settings`, when given, lets
+ * an admin-connected NepVoice URL override `.env` at call time.
  */
 export function createCallAiSide(
   config: AppConfig,
@@ -154,11 +170,81 @@ export function createCallAiSide(
   callId: string,
   kb?: KnowledgeBase | null,
   sessionOptions: Omit<GeminiSessionBaseOptions, "apiKey"> = {},
+  settings?: EngineSettings | null,
 ): GeminiSide | null {
   if (config.aiEngine === "nepvoice") {
-    return createNepVoiceSide(config, callId, kb);
+    return createNepVoiceSide(config, callId, kb, settings);
   }
   return createLiveGeminiSide(config, router, callId, sessionOptions);
+}
+
+/** Hard cap for admin JSON request bodies. */
+const MAX_JSON_BODY_BYTES = 16 * 1024;
+
+class InvalidJsonBodyError extends Error {}
+class BodyTooLargeError extends Error {}
+
+/**
+ * Read + parse a JSON request body (admin POSTs). The body is
+ * capped at 16 KB — admin payloads here are a single URL at most.
+ * An empty body resolves to null; malformed JSON rejects with
+ * InvalidJsonBodyError and an oversized body with BodyTooLargeError,
+ * so handlers can answer 400 / 413 instead of hanging.
+ */
+function readJsonBody(req: http.IncomingMessage): Promise<unknown> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let total = 0;
+    let settled = false;
+    req.on("data", (chunk: Buffer) => {
+      if (settled) return;
+      total += chunk.length;
+      if (total > MAX_JSON_BODY_BYTES) {
+        settled = true;
+        reject(new BodyTooLargeError("request body too large"));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on("end", () => {
+      if (settled) return;
+      settled = true;
+      const text = Buffer.concat(chunks).toString("utf8");
+      if (!text.trim()) {
+        resolve(null);
+        return;
+      }
+      try {
+        resolve(JSON.parse(text) as unknown);
+      } catch {
+        reject(new InvalidJsonBodyError("request body is not valid JSON"));
+      }
+    });
+    req.on("error", (err) => {
+      if (settled) return;
+      settled = true;
+      reject(err);
+    });
+  });
+}
+
+/**
+ * Validate + normalise a service URL from admin input: must be a
+ * string that parses as a URL with an http: or https: scheme.
+ * Returns the URL with trailing slashes stripped, or null when the
+ * input is not acceptable.
+ */
+function normalizeServiceUrl(raw: unknown): string | null {
+  if (typeof raw !== "string" || !raw.trim()) return null;
+  let parsed: URL;
+  try {
+    parsed = new URL(raw.trim());
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
+  return parsed.toString().replace(/\/+$/, "");
 }
 
 /** Default admin dependencies (in-memory customer store; owner wires a file path for persistence). */
@@ -172,10 +258,25 @@ export function defaultAdminDeps(config: AppConfig): AdminDeps {
 
 export function createServer(
   config: AppConfig,
-  options: { tracker?: LatencyTracker; admin?: AdminDeps } = {},
+  options: {
+    tracker?: LatencyTracker;
+    admin?: AdminDeps;
+    /** Admin engine-settings store (tests inject a temp-path store). */
+    engineSettings?: EngineSettings;
+    /** Settings file path when no store is injected. */
+    settingsPath?: string;
+  } = {},
 ): http.Server {
   const tracker = options.tracker ?? sharedLatencyTracker;
   const admin = options.admin ?? defaultAdminDeps(config);
+  // One settings store per server: the admin-connected NepVoice URL
+  // persists here and overrides `.env` until disconnected. Path from
+  // SETTINGS_PATH, default ./data/engine-settings.json.
+  const engineSettings =
+    options.engineSettings ??
+    new EngineSettings(
+      options.settingsPath ?? (process.env.SETTINGS_PATH?.trim() || "./data/engine-settings.json"),
+    );
   const startedAtMs = Date.now();
 
   const requireAdminAuth = (req: http.IncomingMessage, res: http.ServerResponse): boolean => {
@@ -191,6 +292,36 @@ export function createServer(
   const sendJson = (res: http.ServerResponse, status: number, body: unknown) => {
     res.writeHead(status, { "content-type": "application/json" });
     res.end(JSON.stringify(body));
+  };
+
+  /**
+   * The NepVoice connection status object served by the admin API:
+   * the effective URL (admin setting over `.env`), where it came
+   * from, and a FRESH health probe of it. No effective URL =
+   * 'not-configured' and no probe is attempted.
+   */
+  const nepvoiceStatus = async () => {
+    const { url, source } = engineSettings.effectiveNepvoiceUrl(config);
+    if (!url) {
+      return {
+        engine: config.aiEngine,
+        effectiveUrl: null,
+        source,
+        status: "not-configured" as const,
+        lastCheckedAt: null,
+        probeMs: null,
+      };
+    }
+    const probe = await probeNepVoiceHealth(url, { timeoutMs: 3000 });
+    return {
+      engine: config.aiEngine,
+      effectiveUrl: url,
+      source,
+      status: probe.ok ? ("connected" as const) : ("unreachable" as const),
+      lastCheckedAt: new Date().toISOString(),
+      probeMs: probe.probeMs,
+      ...(probe.ok ? {} : { detail: probe.detail ?? "health check failed" }),
+    };
   };
 
   const server = http.createServer((req, res) => {
@@ -237,6 +368,83 @@ export function createServer(
     if (req.method === "GET" && pathname === "/api/admin/live-calls") {
       if (!requireAdminAuth(req, res)) return;
       sendJson(res, 200, { calls: admin.registry.list() });
+      return;
+    }
+
+    // NepVoice connection status: effective URL + a fresh probe.
+    if (req.method === "GET" && pathname === "/api/admin/nepvoice") {
+      if (!requireAdminAuth(req, res)) return;
+      void nepvoiceStatus()
+        .then((status) => sendJson(res, 200, status))
+        .catch(() => {
+          if (!res.headersSent) sendJson(res, 500, { error: "status check failed" });
+        });
+      return;
+    }
+
+    // Connect NepVoice: probe FIRST, save only a healthy URL. The
+    // saved URL overrides `.env` for new calls immediately — no
+    // restart — because the AI-side factories resolve the effective
+    // URL through this same settings store at call time.
+    if (req.method === "POST" && pathname === "/api/admin/nepvoice/connect") {
+      if (!requireAdminAuth(req, res)) return;
+      void (async () => {
+        let body: unknown;
+        try {
+          body = await readJsonBody(req);
+        } catch (err) {
+          if (err instanceof BodyTooLargeError) {
+            sendJson(res, 413, { error: "Request body is too large (max 16 KB)." });
+          } else {
+            sendJson(res, 400, { error: "Request body must be valid JSON." });
+          }
+          return;
+        }
+        const url = normalizeServiceUrl((body as { url?: unknown } | null)?.url);
+        if (!url) {
+          sendJson(res, 400, {
+            error: "Enter a valid NepVoice service URL, starting with http:// or https://.",
+          });
+          return;
+        }
+        const probe = await probeNepVoiceHealth(url, { timeoutMs: 5000 });
+        if (!probe.ok) {
+          sendJson(res, 502, {
+            error:
+              `Could not connect to a healthy NepVoice service at ${url}: ` +
+              `${probe.detail ?? "health check failed"}. Nothing was saved — ` +
+              "check the URL and that the NepVoice service is running.",
+          });
+          return;
+        }
+        engineSettings.setNepvoiceUrl(url);
+        logger.info("nepvoice_connected", { url });
+        sendJson(res, 200, {
+          engine: config.aiEngine,
+          effectiveUrl: url,
+          source: "admin" as const,
+          status: "connected" as const,
+          lastCheckedAt: new Date().toISOString(),
+          probeMs: probe.probeMs,
+        });
+      })().catch(() => {
+        if (!res.headersSent) sendJson(res, 500, { error: "connect failed" });
+      });
+      return;
+    }
+
+    // Disconnect: drop the admin URL. The status that comes back
+    // reflects whatever applies now — the `.env` URL if one is set,
+    // else not-configured.
+    if (req.method === "POST" && pathname === "/api/admin/nepvoice/disconnect") {
+      if (!requireAdminAuth(req, res)) return;
+      engineSettings.clearNepvoiceUrl();
+      logger.info("nepvoice_disconnected", {});
+      void nepvoiceStatus()
+        .then((status) => sendJson(res, 200, status))
+        .catch(() => {
+          if (!res.headersSent) sendJson(res, 500, { error: "disconnect failed" });
+        });
       return;
     }
 

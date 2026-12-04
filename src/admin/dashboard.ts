@@ -2,7 +2,7 @@
  * Admin dashboard page (functional prototype).
  *
  * The owner's diagram draws this as a "React Dashboard". This
- * prototype serves the same four sections as ONE vanilla-JS page
+ * prototype serves the same sections as ONE vanilla-JS page
  * with no build step, from this template string — the data all comes
  * from the auth-protected /api/admin/* JSON APIs in src/index.ts.
  * A React rewrite is a front-end swap only (OWNER/LATER in
@@ -27,6 +27,10 @@ export const DASHBOARD_HTML = `<!doctype html>
   pre { white-space: pre-wrap; word-break: break-word; }
   button { margin-left: 0.5rem; }
   .muted { color: #94a3b8; }
+  .pill { display: inline-block; padding: 0.05rem 0.55rem; border-radius: 999px; font-size: 0.85rem; border: 1px solid #334155; }
+  .pill-ok { background: #14532d; color: #bbf7d0; }
+  .pill-bad { background: #7f1d1d; color: #fecaca; }
+  .pill-muted { background: #334155; color: #cbd5e1; }
 </style>
 </head>
 <body>
@@ -37,6 +41,11 @@ export const DASHBOARD_HTML = `<!doctype html>
   <button id="save">Save + refresh</button>
   <span id="status" class="muted"></span>
 </p>
+
+<section>
+  <h2>NepVoice AI</h2>
+  <div id="nepvoice"><p class="muted">Loading…</p></div>
+</section>
 
 <section>
   <h2>Live Calls</h2>
@@ -81,9 +90,70 @@ export const DASHBOARD_HTML = `<!doctype html>
       render(id, await res.json());
     } catch (err) { fail(id, err); }
   }
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+  }
+  function pill(status) {
+    if (status === 'connected') return '<span class="pill pill-ok">Connected</span>';
+    if (status === 'unreachable') return '<span class="pill pill-bad">Unreachable</span>';
+    return '<span class="pill pill-muted">Not configured</span>';
+  }
+  function renderNepvoice(data) {
+    var sourceText = data.source === 'admin' ? 'Admin setting' : (data.source === 'env' ? '.env (NEPVOICE_URL)' : '—');
+    var html = '';
+    html += '<p>Active engine: <strong>' + esc(data.engine) + '</strong> &nbsp; Status: ' + pill(data.status) + '</p>';
+    html += '<p>Service URL: ' + (data.effectiveUrl ? esc(data.effectiveUrl) : '<span class="muted">not configured</span>') +
+      ' <span class="muted">(source: ' + esc(sourceText) + ')</span></p>';
+    if (data.detail) html += '<p class="muted">Health check: ' + esc(data.detail) + '</p>';
+    html += '<p><label>NepVoice service URL: <input id="nepvoice-url" type="text" size="36" value="' +
+      esc(data.effectiveUrl || '') + '" placeholder="http://127.0.0.1:9100"></label>' +
+      ' <button id="nepvoice-connect">Connect</button>';
+    if (data.source === 'admin') html += ' <button id="nepvoice-disconnect">Disconnect</button>';
+    html += '</p><p id="nepvoice-msg" class="muted"></p>';
+    document.getElementById('nepvoice').innerHTML = html;
+    document.getElementById('nepvoice-connect').addEventListener('click', connectNepvoice);
+    var disc = document.getElementById('nepvoice-disconnect');
+    if (disc) disc.addEventListener('click', disconnectNepvoice);
+  }
+  async function loadNepvoice() {
+    try {
+      var res = await fetch('/api/admin/nepvoice', { headers: headers() });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      renderNepvoice(await res.json());
+    } catch (err) { fail('nepvoice', err); }
+  }
+  async function connectNepvoice() {
+    var url = document.getElementById('nepvoice-url').value;
+    var msg = document.getElementById('nepvoice-msg');
+    msg.textContent = 'Probing ' + url + ' …';
+    try {
+      var res = await fetch('/api/admin/nepvoice/connect', {
+        method: 'POST',
+        headers: Object.assign({}, headers(), { 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ url: url })
+      });
+      var data = await res.json().catch(function () { return {}; });
+      if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+      renderNepvoice(data);
+      document.getElementById('nepvoice-msg').textContent = 'Connected — new calls now use this NepVoice service.';
+    } catch (err) {
+      msg.textContent = 'Connect failed: ' + String(err && err.message ? err.message : err);
+    }
+  }
+  async function disconnectNepvoice() {
+    try {
+      var res = await fetch('/api/admin/nepvoice/disconnect', { method: 'POST', headers: headers() });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      renderNepvoice(await res.json());
+    } catch (err) {
+      var msg = document.getElementById('nepvoice-msg');
+      if (msg) msg.textContent = 'Disconnect failed: ' + String(err && err.message ? err.message : err);
+    }
+  }
   function refresh() {
     document.getElementById('status').textContent = 'Refreshing…';
     Promise.all([
+      loadNepvoice(),
       load('live-calls', '/api/admin/live-calls'),
       load('analytics', '/api/admin/analytics'),
       load('customers', '/api/admin/customers'),

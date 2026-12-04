@@ -98,6 +98,29 @@ latency in Phase 0 on the real box (see
 `docs/NEPVOICE-INTEGRATION.md` for per-stage targets), and set the
 orchestrator's `fallbackLatencyMs` to ~6000 ms for this engine.
 
+### Connect NepVoice from the admin dashboard
+
+`NEPVOICE_URL` in `.env` is only the starting point. Once the
+server is running, an admin can (re)point Open-Call at a NepVoice
+service from the dashboard — no `.env` edit, no restart:
+
+1. Open `/admin`, enter the bearer token, and find the
+   **NepVoice AI** section.
+2. Paste the NepVoice service base URL (e.g.
+   `http://127.0.0.1:9100`) and click **Connect**.
+3. The server probes `GET {url}/health` first and saves the URL
+   **only if** the service answers healthy (`{ ok: true }`). A
+   failed probe saves nothing and the dashboard shows why.
+4. New calls use the connected URL immediately. **Disconnect**
+   removes it and the `.env` value (if any) applies again.
+
+The admin setting persists in `data/engine-settings.json`
+(override the location with `SETTINGS_PATH`) and overrides
+`NEPVOICE_URL` until disconnected; `.env` remains the fallback.
+The section also shows the active engine, the effective URL, where
+it came from (Admin setting / .env), and a live status pill from a
+fresh health probe.
+
 ### Run it — Docker route
 
 ```bash

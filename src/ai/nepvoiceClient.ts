@@ -58,8 +58,63 @@ export interface HttpNepVoicePipelineOptions {
 const HEALTH_CACHE_MS = 15_000;
 const DEFAULT_TIMEOUT_MS = 15_000;
 
+export interface NepVoiceProbeResult {
+  /** True only when GET {base}/health answered 2xx with JSON { ok: true }. */
+  ok: boolean;
+  /** Wall-clock duration of the probe in ms. */
+  probeMs: number;
+  /** Short plain-language reason when `ok` is false. */
+  detail?: string;
+}
+
+/**
+ * One fresh health probe of a NepVoice base URL — the same rule the
+ * pipeline's cached health check uses (2xx + JSON `ok === true`),
+ * but uncached and timed. Used by the admin connect flow, which
+ * must know the service is healthy RIGHT NOW (and how long the
+ * probe took) before it saves the URL. Never throws: every failure
+ * comes back as `{ ok: false, detail }`.
+ */
+export async function probeNepVoiceHealth(
+  baseUrl: string,
+  options: { timeoutMs?: number; fetchImpl?: FetchImpl } = {},
+): Promise<NepVoiceProbeResult> {
+  const fetchImpl = options.fetchImpl ?? ((url, init) => fetch(url, init));
+  const timeoutMs = options.timeoutMs ?? 5000;
+  const url = `${baseUrl.replace(/\/+$/, "")}/health`;
+  const startedAt = Date.now();
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  timer.unref?.();
+  try {
+    const res = await fetchImpl(url, { method: "GET", signal: controller.signal });
+    const probeMs = Date.now() - startedAt;
+    if (!res.ok) {
+      return { ok: false, probeMs, detail: `the service answered HTTP ${res.status}` };
+    }
+    const body = (await res.json().catch(() => null)) as { ok?: unknown } | null;
+    if (body?.ok !== true) {
+      return { ok: false, probeMs, detail: "the health check did not return { ok: true }" };
+    }
+    return { ok: true, probeMs };
+  } catch (err) {
+    const probeMs = Date.now() - startedAt;
+    if (controller.signal.aborted) {
+      return { ok: false, probeMs, detail: `no answer within ${timeoutMs}ms (timed out)` };
+    }
+    return {
+      ok: false,
+      probeMs,
+      detail: `could not connect (${err instanceof Error ? err.message : String(err)})`,
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export class HttpNepVoicePipeline implements LocalAiPipeline {
-  private readonly baseUrl: string;
+  /** Base URL this pipeline talks to (no trailing slash). */
+  readonly baseUrl: string;
   private readonly timeoutMs: number;
   private readonly fetchImpl: FetchImpl;
   private healthOk = false;
