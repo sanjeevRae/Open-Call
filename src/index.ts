@@ -8,8 +8,10 @@
  *                             customers, analytics, live calls
  * - WS  /device            -> authenticated device channel placeholder.
  *                             Each connection gets its own AudioBridge;
- *                             Phase 1 wires it to a GeminiLiveSession
- *                             and the upstream OpenLine server.
+ *                             Phase 1 wires it to the call's AI side
+ *                             (NepVoice cascade by default, Gemini
+ *                             Live when AI_ENGINE=gemini) and the
+ *                             upstream OpenLine server.
  *
  * Fail-closed: when DEVICE_AUTH_SECRET is configured, unauthenticated
  * device connections are rejected. In live mode (REQUIRE_LIVE=1) the
@@ -32,6 +34,10 @@ import {
 import { CustomerStore } from "./memory/customerStore";
 import { ActiveCallRegistry, sharedCallRegistry } from "./call/registry";
 import { DASHBOARD_HTML } from "./admin/dashboard";
+import { HttpNepVoicePipeline } from "./ai/nepvoiceClient";
+import { CascadeSession } from "./call/cascadeSession";
+import type { GeminiSide } from "./call/orchestrator";
+import type { KnowledgeBase } from "./kb/knowledgeBase";
 
 /** Shared tracker: orchestrators record into this instance so /health can report live stats. */
 export const sharedLatencyTracker = new LatencyTracker();
@@ -114,6 +120,45 @@ export function createLiveGeminiSide(
     callId,
     sessionOptions: merged,
   });
+}
+
+/**
+ * Build the NepVoice side for one live call (the PRIMARY engine
+ * since the 2026-12-04 decision): a CascadeSession over an
+ * HttpNepVoicePipeline pointed at the owner's self-hosted NepVoice
+ * service (NEPVOICE_URL; contract in docs/NEPVOICE-INTEGRATION.md).
+ * The session plugs into CallOrchestrator through the same
+ * GeminiSide shape the Gemini adapter uses. Returns null when the
+ * engine is not nepvoice or no URL is configured, so callers must
+ * safe-fallback instead of inventing a session.
+ */
+export function createNepVoiceSide(
+  config: AppConfig,
+  callId: string,
+  kb?: KnowledgeBase | null,
+): CascadeSession | null {
+  if (config.aiEngine !== "nepvoice" || !config.nepvoiceUrl) return null;
+  const pipeline = new HttpNepVoicePipeline({ baseUrl: config.nepvoiceUrl });
+  return new CascadeSession({ pipeline, kb: kb ?? null, callId });
+}
+
+/**
+ * Build the AI side for one live call, chosen by config.aiEngine:
+ * NepVoice (primary) when AI_ENGINE=nepvoice, the model-routed
+ * Gemini session when AI_ENGINE=gemini. Returns null when the
+ * selected engine is not configured.
+ */
+export function createCallAiSide(
+  config: AppConfig,
+  router: ModelRouter,
+  callId: string,
+  kb?: KnowledgeBase | null,
+  sessionOptions: Omit<GeminiSessionBaseOptions, "apiKey"> = {},
+): GeminiSide | null {
+  if (config.aiEngine === "nepvoice") {
+    return createNepVoiceSide(config, callId, kb);
+  }
+  return createLiveGeminiSide(config, router, callId, sessionOptions);
 }
 
 /** Default admin dependencies (in-memory customer store; owner wires a file path for persistence). */
@@ -243,11 +288,14 @@ export function createServer(
     const bridge = new AudioBridge();
     void bridge;
     ws.on("message", () => {
-      // Phase 1: device PCM (16 kHz) -> GeminiLiveSession.sendAudio();
-      // Gemini audio -> bridge.push() -> frames back to the device.
-      // The Gemini side for the call is built by createLiveGeminiSide()
-      // above (model-routed, auto-failover) and handed to
-      // CallOrchestrator; the per-message pump lands with Phase 0.
+      // Phase 1: device PCM (16 kHz) -> aiSide.sendAudio();
+      // AI audio -> bridge.push() -> frames back to the device.
+      // The AI side for the call is built by createCallAiSide()
+      // above — a CascadeSession over the NepVoice service when
+      // AI_ENGINE=nepvoice (the primary engine), or the model-routed
+      // Gemini session when AI_ENGINE=gemini — and handed to
+      // CallOrchestrator as its GeminiSide; the per-message pump
+      // lands with Phase 0.
       // Intentionally a no-op placeholder in the scaffold.
     });
     ws.on("error", () => ws.close());

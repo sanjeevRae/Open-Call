@@ -2,7 +2,8 @@
  * Local open-source AI pipeline — INTEGRATION POINT.
  *
  * The owner's architecture diagram includes a fully local pipeline
- * as the last-resort live path and for Nepali-language handling:
+ * for Nepali-language handling (since 2026-12-04 it is the PRIMARY
+ * live path — see the update at the bottom of this header):
  *
  *   Kriti Telephony (Nepali ASR) -> Qwen (local LLM) -> Swar (Nepali TTS)
  *
@@ -14,10 +15,23 @@
  * `local` candidate as not selectable (config.localAiEnabled=false),
  * so the system safe-fallbacks instead of pretending local AI works.
  *
- * Note the latency rule from docs/REQUIREMENTS.md: this pipeline is
- * a cascaded ASR -> LLM -> TTS chain, so even when deployed it must
- * be measured against the ≤2s first-audio budget before it carries
- * live calls. Gemini Live (direct audio-to-audio) stays primary.
+ * UPDATE (2026-12-04, owner's decision): this pipeline is no
+ * longer the last-resort path. With AI_ENGINE=nepvoice (the
+ * default), the local pipeline IS the primary engine: the owner's
+ * NepVoice AI service implements this interface over HTTP
+ * (src/ai/nepvoiceClient.ts, contract in
+ * docs/NEPVOICE-INTEGRATION.md) and CascadeSession
+ * (src/call/cascadeSession.ts) drives it turn-by-turn for live
+ * calls. Gemini Live is now the optional, dormant engine
+ * (AI_ENGINE=gemini). The Kriti/Qwen/Swar URLs above remain the
+ * generic local slot for non-NepVoice deployments.
+ *
+ * Latency note: this pipeline is a cascaded ASR -> LLM -> TTS
+ * chain, so its turns are slower than Gemini Live's audio-to-audio
+ * path. It must be measured in Phase 0, and NepVoice deployments
+ * should raise the orchestrator's fallbackLatencyMs (guidance
+ * ~6000 ms; see docs/PLAN.md) so healthy cascade turns are not
+ * mistaken for dead air.
  */
 
 export interface LocalAiContext {

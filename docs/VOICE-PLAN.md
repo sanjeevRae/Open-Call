@@ -7,6 +7,16 @@ uses a prebuilt voice (Leda) with a Nepali persona prompt. The
 custom replicated voice is built and kept, but gated off — it
 cannot work on the Gemini Developer API today.**
 
+> **Addendum (2026-12-04): superseded as the primary plan.** The
+> owner decided the primary voice engine is now **NepVoice AI**
+> (his self-hosted cascade on the same VPS; see `docs/PLAN.md`,
+> 2026-12-04 decision, and `docs/NEPVOICE-INTEGRATION.md`). The
+> agent's voice on that path is the NepVoice service's own voice.
+> Everything below remains the reference for the **optional Gemini
+> engine** (`AI_ENGINE=gemini`): the Leda default, the Nepali
+> persona material, the failover rules, and the gated replicated
+> voice all still apply when that engine is selected.
+
 ## (a) Verdict: replicated voice on Live via an AI Studio key is NOT supported
 
 The original custom-voice feature was built from Google's Vertex

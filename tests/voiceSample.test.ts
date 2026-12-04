@@ -176,6 +176,7 @@ test("config: missing sample file in live mode is a clear startup error", () => 
     () =>
       loadConfig(
         {
+          AI_ENGINE: "gemini",
           GEMINI_API_KEY: "k",
           DEVICE_AUTH_SECRET: "s",
           VOICE_SAMPLE_PATH: "/nonexistent/voice.wav",
@@ -193,6 +194,7 @@ test("config: valid sample file loads at startup; VOICE_NAME flows through", () 
     writeFileSync(path, wavBuffer(15, 24000));
     const config = loadConfig(
       {
+        AI_ENGINE: "gemini",
         GEMINI_API_KEY: "k",
         DEVICE_AUTH_SECRET: "s",
         VOICE_SAMPLE_PATH: path,

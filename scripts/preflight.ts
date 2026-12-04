@@ -13,7 +13,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 
-const REQUIRED_KEYS = ["GEMINI_API_KEY", "OPENLINE_API_KEY", "DEVICE_AUTH_SECRET"];
+const BASE_REQUIRED_KEYS = ["OPENLINE_API_KEY", "DEVICE_AUTH_SECRET"];
 
 function envFilePath(): string {
   const hit = process.argv.find((a) => a.startsWith("--env="));
@@ -47,12 +47,19 @@ function main(): void {
 
   if (envExists) {
     const env = parseEnvFile(envPath);
-    for (const key of REQUIRED_KEYS) {
+    // Engine-aware (2026-12-04): the NepVoice engine needs
+    // NEPVOICE_URL; GEMINI_API_KEY is required only for AI_ENGINE=gemini.
+    const engine = (env.get("AI_ENGINE") ?? process.env.AI_ENGINE ?? "nepvoice").trim().toLowerCase();
+    const requiredKeys = [
+      ...BASE_REQUIRED_KEYS,
+      engine === "gemini" ? "GEMINI_API_KEY" : "NEPVOICE_URL",
+    ];
+    for (const key of requiredKeys) {
       const value = env.get(key) ?? process.env[key] ?? "";
       check(`${key} set`, value.trim().length > 0, value.trim() ? "set (value not shown)" : "empty");
     }
   } else {
-    for (const key of REQUIRED_KEYS) {
+    for (const key of [...BASE_REQUIRED_KEYS, "NEPVOICE_URL"]) {
       check(`${key} set`, false, "no .env to read");
     }
   }

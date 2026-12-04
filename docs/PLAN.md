@@ -28,6 +28,51 @@ the dashboard, and a real external CRM/orders system.
 
 ---
 
+## Engine decision (2026-12-04) — NepVoice AI is the primary engine
+
+The owner decided: **the primary voice engine is NepVoice AI** —
+his self-hosted cascade from the separate NepVoice project — hosted
+on the same VPS as Open-Call and the OpenLine server. The phone
+route is the budget Android phone running OpenLine (the phone
+decision was made the same day).
+
+What changed in code:
+
+- `AI_ENGINE` config (default `nepvoice`): `nepvoice` builds each
+  call's AI side as a `CascadeSession` over `HttpNepVoicePipeline`
+  (`src/ai/nepvoiceClient.ts`, `src/call/cascadeSession.ts`);
+  `gemini` builds the model-routed Gemini session exactly as
+  before. **Gemini code stays in the repo, dormant — it is not
+  deleted.**
+- The NepVoice service contract is `docs/NEPVOICE-INTEGRATION.md`
+  (health / transcribe / respond / synthesize). Open-Call keeps
+  owning call control, the KB and its grounding rule, tools, and
+  customer memory; NepVoice is ears / phrasing / mouth only.
+- KB grounding is enforced on this path too: `CascadeSession`
+  looks the transcript up in the KB before `/respond`; a miss
+  transfers the call (`kb-miss`) and `/respond` is never called.
+
+Consequences:
+
+- **No API key, no quota, no third-party privacy issue** on the
+  primary path: call audio never leaves the owner's VPS.
+  `GEMINI_API_KEY` is required only when `AI_ENGINE=gemini`; the
+  Phase 3 "paid Gemini tier" item applies only to that engine.
+- **Latency now depends on the cascade** (ASR → LLM → TTS in
+  series), not on Gemini's audio-to-audio path. Planning numbers
+  and per-stage targets are in `docs/NEPVOICE-INTEGRATION.md`;
+  they must be **measured in Phase 0**, not assumed. For NepVoice
+  deployments, raise the orchestrator's `fallbackLatencyMs` to
+  **~6000 ms** (from the 2500 ms Gemini default) so a healthy
+  cascade turn is not mistaken for dead air; the 2000 ms figure
+  remains a Gemini-path budget, not a NepVoice promise.
+- **Phase 0 now tests the whole chain end to end:** phone +
+  OpenLine two-way audio AND the NepVoice cascade behind it
+  (transcribe/respond/synthesize on the real VPS, real KB
+  questions, disclosure spoken first).
+
+---
+
 ## Phase 0 — Device verification (THE GATE)
 
 Nothing else matters if the phone cannot do two-way SIM audio.

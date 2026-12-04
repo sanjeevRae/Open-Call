@@ -6,7 +6,18 @@
 
 import { loadVoiceSample, type VoiceSample } from "./gemini/voiceSample";
 
+/** Which voice engine carries live calls (AI_ENGINE). */
+export type AiEngine = "nepvoice" | "gemini";
+
 export interface AppConfig {
+  /**
+   * Primary voice engine (AI_ENGINE). Default "nepvoice" — the
+   * owner's self-hosted NepVoice AI service (2026-12-04 decision).
+   * "gemini" selects the dormant Gemini Live path instead.
+   */
+  aiEngine: AiEngine;
+  /** Base URL of the NepVoice service (NEPVOICE_URL); null when unset. */
+  nepvoiceUrl: string | null;
   geminiApiKey: string | null;
   openlineApiKey: string | null;
   openlineServerUrl: string;
@@ -47,10 +58,26 @@ export function loadConfig(
   const geminiApiKey = env.GEMINI_API_KEY?.trim() || null;
   const deviceAuthSecret = env.DEVICE_AUTH_SECRET?.trim() || null;
 
+  // Voice engine selection (2026-12-04 decision): NepVoice AI, the
+  // owner's self-hosted cascade, is the primary engine; Gemini Live
+  // is dormant unless AI_ENGINE=gemini selects it.
+  const rawEngine = env.AI_ENGINE?.trim().toLowerCase() || "nepvoice";
+  if (rawEngine !== "nepvoice" && rawEngine !== "gemini") {
+    throw new Error(`Invalid AI_ENGINE value: ${env.AI_ENGINE} (expected "nepvoice" or "gemini")`);
+  }
+  const aiEngine = rawEngine as AiEngine;
+  const nepvoiceUrlRaw = env.NEPVOICE_URL?.trim() || null;
+  const nepvoiceUrl = nepvoiceUrlRaw ? nepvoiceUrlRaw.replace(/\/+$/, "") : null;
+
   if (requireLive) {
-    if (!geminiApiKey) {
+    if (aiEngine === "gemini" && !geminiApiKey) {
       throw new Error(
-        "GEMINI_API_KEY is required in live mode. Set it in the server environment only — never on the phone or in git.",
+        "GEMINI_API_KEY is required in live mode when AI_ENGINE=gemini. Set it in the server environment only — never on the phone or in git.",
+      );
+    }
+    if (aiEngine === "nepvoice" && !nepvoiceUrl) {
+      throw new Error(
+        "NEPVOICE_URL is required in live mode when AI_ENGINE=nepvoice. Point it at the NepVoice service (e.g. http://127.0.0.1:9100).",
       );
     }
     if (!deviceAuthSecret) {
@@ -72,7 +99,16 @@ export function loadConfig(
     throw new Error(`Invalid PORT value: ${rawPort}`);
   }
 
+  // NepVoice, when configured, IS the local pipeline: it makes the
+  // router's "local" candidate selectable. Precedence: a configured
+  // NepVoice (AI_ENGINE=nepvoice + NEPVOICE_URL) wins over the
+  // generic Kriti/Qwen/Swar slot below, which stays available for
+  // non-NepVoice local deployments.
+  const nepvoiceConfigured = aiEngine === "nepvoice" && nepvoiceUrl !== null;
+
   return {
+    aiEngine,
+    nepvoiceUrl,
     geminiApiKey,
     openlineApiKey: env.OPENLINE_API_KEY?.trim() || null,
     openlineServerUrl: env.OPENLINE_SERVER_URL?.trim() || "http://127.0.0.1:8081",
@@ -83,9 +119,11 @@ export function loadConfig(
     voiceSample,
     voiceReplicationEnabled: env.VOICE_REPLICATION?.trim() === "on",
     // Local AI stays disabled unless explicitly switched on AND the
-    // model server URLs are provided by the owner (see src/ai/localAi.ts).
+    // model server URLs are provided by the owner (see src/ai/localAi.ts)
+    // — OR NepVoice is configured above, which enables it on its own.
     // Parsed here, unused while disabled.
-    localAiEnabled: /^(1|true|yes)$/i.test(env.LOCAL_AI_ENABLED?.trim() ?? ""),
+    localAiEnabled:
+      nepvoiceConfigured || /^(1|true|yes)$/i.test(env.LOCAL_AI_ENABLED?.trim() ?? ""),
     kritiUrl: env.KRITI_URL?.trim() || null,
     qwenUrl: env.QWEN_URL?.trim() || null,
     swarUrl: env.SWAR_URL?.trim() || null,

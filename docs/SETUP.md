@@ -17,7 +17,9 @@ npm run preflight      # must PASS before you deploy (it FAILS until .env exists
 
 | Key | What it is | Notes |
 |---|---|---|
-| `GEMINI_API_KEY` | Gemini API key, **paid tier** | Server only. Never on the phone, never in git. Free tier lets Google use call content — not acceptable for customer calls. |
+| `AI_ENGINE` | Voice engine: `nepvoice` (default) or `gemini` | `nepvoice` = the owner's self-hosted NepVoice AI service (primary since 2026-12-04). `gemini` = the dormant Gemini Live path. |
+| `NEPVOICE_URL` | Base URL of the NepVoice service | e.g. `http://127.0.0.1:9100` if co-hosted. Required in live mode when `AI_ENGINE=nepvoice`. The contract it must expose: `docs/NEPVOICE-INTEGRATION.md`. |
+| `GEMINI_API_KEY` | Gemini API key, **paid tier** | **Only needed when `AI_ENGINE=gemini`.** Server only. Never on the phone, never in git. Free tier lets Google use call content — not acceptable for customer calls. |
 | `OPENLINE_API_KEY` | API key of the upstream OpenLine server | Created in the OpenLine server console/settings. |
 | `OPENLINE_SERVER_URL` | Where the OpenLine server runs | e.g. `http://127.0.0.1:8081` if co-located. |
 | `DEVICE_AUTH_SECRET` | Long random bearer secret for the `/device` channel | Generate: `openssl rand -hex 32` |
@@ -26,7 +28,12 @@ npm run preflight      # must PASS before you deploy (it FAILS until .env exists
 | `CALL_DAILY_CAP` | Max outbound calls per UTC day | Start low (e.g. 20). |
 | Domain / tunnel | Public HTTPS/WSS address for the phone to reach the server | Via Caddy (`deploy/Caddyfile.example`) or a tunnel (Tailscale Funnel / Cloudflare Tunnel). Plain HTTP over the public internet is not acceptable. |
 
-### Optional: the agent's voice
+### Optional: the agent's voice (Gemini engine only)
+
+*This section applies only when `AI_ENGINE=gemini`. On the
+default NepVoice engine, the voice is whichever voice the NepVoice
+service itself is configured with — Open-Call has no voice
+settings for it.*
 
 Three optional `.env` settings choose how the agent sounds:
 
@@ -73,6 +80,23 @@ greeting/farewell clips described in `docs/VOICE-PLAN.md`):
    plain-language error instead of failing the first call. There is
    no upload or training step: when the gate is on, the sample is
    sent once inside each session's setup message.
+
+### Co-hosting on one VPS (the default deployment)
+
+The OpenLine server, Open-Call, and the NepVoice service all run
+on the **same VPS** and talk over localhost:
+
+- OpenLine server — `OPENLINE_SERVER_URL` (e.g. `http://127.0.0.1:8081`)
+- NepVoice service — `NEPVOICE_URL` (e.g. `http://127.0.0.1:9100`)
+- Open-Call — `PORT` (default 8080)
+
+Size the VPS with headroom: **NepVoice's own budget is ~2 vCPU /
+8 GB**, and Open-Call + the OpenLine server need capacity on top
+of that, plus room for call peaks. If the box is tight, NepVoice
+turns get slower before anything breaks — measure the cascade
+latency in Phase 0 on the real box (see
+`docs/NEPVOICE-INTEGRATION.md` for per-stage targets), and set the
+orchestrator's `fallbackLatencyMs` to ~6000 ms for this engine.
 
 ### Run it — Docker route
 
@@ -122,7 +146,8 @@ npm run preflight   # owner's-values check; PASS only once .env is real
 ## D. Go-live checklist
 
 - [ ] `.env` filled with real values; `npm run preflight` PASS
-- [ ] Paid Gemini tier confirmed on the key
+- [ ] NepVoice service running on the VPS and answering `GET /health` (when `AI_ENGINE=nepvoice`)
+- [ ] Paid Gemini tier confirmed on the key (only when `AI_ENGINE=gemini`)
 - [ ] `CALL_ALLOWLIST` contains only intended numbers; cap is set
 - [ ] Phase 0 test sheet (`docs/PHASE0-TEST.md`) — every P0 row PASS
 - [ ] AI disclosure + consent line reviewed (legal, Nepal) — `docs/PLAN.md` Phase 3
